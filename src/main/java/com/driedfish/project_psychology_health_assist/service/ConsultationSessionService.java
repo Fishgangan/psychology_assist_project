@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.driedfish.project_psychology_health_assist.AIService.StructOutPut;
 import com.driedfish.project_psychology_health_assist.common.DTO.command.ConsultationSessionCreateDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.SessionMessageCountDTO;
+import com.driedfish.project_psychology_health_assist.common.DTO.response.SessionEmotionDTO;
 import com.driedfish.project_psychology_health_assist.common.ResultCode;
 import com.driedfish.project_psychology_health_assist.common.entity.ConsultationMessage;
 import com.driedfish.project_psychology_health_assist.common.entity.ConsultationSession;
@@ -17,6 +18,8 @@ import com.driedfish.project_psychology_health_assist.mapper.ConsultationMessage
 import com.driedfish.project_psychology_health_assist.mapper.ConsultationSessionMapper;
 import com.driedfish.project_psychology_health_assist.mapper.UserMapper;
 import com.driedfish.project_psychology_health_assist.util.SessionUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +36,7 @@ public class ConsultationSessionService {
     private final UserMapper userMapper;
     private final ConsultationSessionMapper consultationSessionMapper;
     private final ConsultationMessageMapper consultationMessageMapper;
+    private final ObjectMapper objectMapper;
     //创建会话
     public ConsultationSession createSession(Long userId, ConsultationSessionCreateDTO createDTO) {
         //验证用户是否存在
@@ -165,6 +169,44 @@ public class ConsultationSessionService {
                 .eq(ConsultationSession::getId, sessionId)
                 .set(ConsultationSession::getLastEmotionAnalysis, analysis)
                 .set(ConsultationSession::getLastEmotionUpdatedAt, LocalDateTime.now()));
+    }
+
+    //重命名会话：归属校验由 @CheckSessionOwner 切面完成
+    public String renameSession(Long sessionId, String title, Long userId) {
+        checkSessionOwner(sessionId,userId);
+        String newTitle = title.trim();
+        int rows = consultationSessionMapper.update(new LambdaUpdateWrapper<ConsultationSession>()
+                .eq(ConsultationSession::getId, sessionId)
+                .set(ConsultationSession::getSessionTitle, newTitle));
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.SESSION_NOT_EXIST);
+        }
+        return newTitle;
+    }
+
+    //会话最后一次情绪总结：按 JSON 解析返回，脏数据不阻塞接口
+    //归属校验同样在 service 层再做一次（纵深防御），不只依赖切面
+    public SessionEmotionDTO getSessionEmotion(Long sessionId, Long userId) {
+        checkSessionOwner(sessionId, userId);
+        ConsultationSession session = consultationSessionMapper.selectOne(
+                new LambdaQueryWrapper<ConsultationSession>()
+                        .select(ConsultationSession::getLastEmotionAnalysis,
+                                ConsultationSession::getLastEmotionUpdatedAt)
+                        .eq(ConsultationSession::getId, sessionId));
+        if (session == null) {
+            throw new BusinessException(ResultCode.SESSION_NOT_EXIST);
+        }
+        JsonNode analysis = null;
+        if (StrUtil.isNotBlank(session.getLastEmotionAnalysis())) {
+            try {
+                analysis = objectMapper.readTree(session.getLastEmotionAnalysis());
+            } catch (Exception e) {
+                // 历史脏数据：返回 null，由前端显示"暂无数据"
+            }
+        }
+        Long updatedAt = session.getLastEmotionUpdatedAt() == null ? null
+                : session.getLastEmotionUpdatedAt().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        return new SessionEmotionDTO(analysis, updatedAt);
     }
 
     //更新会话记忆摘要：MySQL 是真源，Redis 只是快路径

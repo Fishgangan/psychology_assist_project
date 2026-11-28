@@ -6,10 +6,13 @@ import com.driedfish.project_psychology_health_assist.AIService.StructOutPut;
 import com.driedfish.project_psychology_health_assist.annotation.CheckSessionOwner;
 import com.driedfish.project_psychology_health_assist.common.DTO.command.ConsultationSessionCreateDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.command.ConsultationStreamDTO;
+import com.driedfish.project_psychology_health_assist.common.DTO.command.SessionRenameDTO;
+import com.driedfish.project_psychology_health_assist.common.DTO.response.SessionEmotionDTO;
 import com.driedfish.project_psychology_health_assist.common.Result;
 import com.driedfish.project_psychology_health_assist.common.ResultCode;
 import com.driedfish.project_psychology_health_assist.service.ConsultationSessionService;
 import com.driedfish.project_psychology_health_assist.util.SecurityUtils;
+import com.driedfish.project_psychology_health_assist.util.SessionUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,7 +84,8 @@ public class PsychologicalChatController {
 
     //分页获取对话列表
     @GetMapping("/sessions")
-    public Result<StructOutPut.StreamChatSessionList> getSessionList(@RequestParam int pageNum, @RequestParam int pageSize){
+    public Result<StructOutPut.StreamChatSessionList> getSessionList(@RequestParam(defaultValue = "1") int pageNum,
+                                                                     @RequestParam(defaultValue = "10") int pageSize){
         //获取当前用户
         Long userId = SecurityUtils.getUserId();
         //获取会话列表
@@ -93,10 +97,33 @@ public class PsychologicalChatController {
     //获取对话消息列表
     @CheckSessionOwner
     @GetMapping("/session/{sessionId}/messages")
-    public Result<StructOutPut.StreamChatMessageList> getMessages(@PathVariable String sessionId,@RequestParam int pageNum, @RequestParam int pageSize){
+    public Result<StructOutPut.StreamChatMessageList> getMessages(@PathVariable String sessionId,
+                                                                  @RequestParam(defaultValue = "1") int pageNum,
+                                                                  @RequestParam(defaultValue = "10") int pageSize){
         //获取当前用户
         Long userId = SecurityUtils.getUserId();
         //获取会话消息列表
         return Result.success(consultationSessionService.getMessages(sessionId,pageNum,pageSize,userId));
+    }
+
+    //会话重命名
+    @CheckSessionOwner
+    @PutMapping("/sessions/{sessionId}")
+    public Result<String> renameSession(@PathVariable String sessionId,
+                                        @Valid @RequestBody SessionRenameDTO dto){
+        //获取当前用户
+        Long userId = SecurityUtils.getUserId();
+        //重命名会话
+        String title = consultationSessionService.renameSession(SessionUtils.extractSessionId(sessionId), dto.getTitle(),userId);
+        return Result.success(title);
+    }
+
+    //查看会话情绪总结（JSON）
+    @CheckSessionOwner
+    @GetMapping("/sessions/{sessionId}/emotion")
+    public Result<SessionEmotionDTO> getSessionEmotion(@PathVariable String sessionId){
+        //获取当前用户
+        Long userId = SecurityUtils.getUserId();
+        return Result.success(consultationSessionService.getSessionEmotion(SessionUtils.extractSessionId(sessionId), userId));
     }
 }
