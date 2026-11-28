@@ -167,8 +167,26 @@ ConsultationMessageService  ──→  Mapper / 独立，不反向依赖上层
 | `GET` | `/api/psychological-chat/sessions` | 分页查询当前用户会话列表 |
 | `GET` | `/api/psychological-chat/session/{sessionId}/messages` | 分页查询会话消息；受归属校验保护 |
 | `DELETE` | `/api/psychological-chat/sessions/{sessionId}` | 删除会话；受归属校验保护 |
+| `PUT` | `/api/psychological-chat/sessions/{sessionId}` | 会话重命名；受归属校验保护 |
+| `GET` | `/api/psychological-chat/sessions/{sessionId}/emotion` | 查询会话情绪总结（解析后的 JSON）；受归属校验保护 |
 
-### 4.3 权限拦截边界
+### 4.3 管理端（全部 `@RequireAdmin`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/admin/users` | 用户分页，`keyword` 匹配用户名/昵称/邮箱，可按 `status` 过滤 |
+| `GET` | `/api/admin/users/{id}` | 用户详情 |
+| `PUT` | `/api/admin/users/{id}/status` | 启用（1）/ 禁用（0）；service 层再校验管理员 |
+| `POST` | `/api/admin/users/{id}/reset-password` | 重置密码，随机明文仅返回一次；service 层再校验管理员 |
+| `GET` | `/api/admin/sessions` | 全部会话分页，可按 `userId`、`riskLevel` 过滤 |
+| `GET` | `/api/admin/sessions/{id}` | 会话详情 + 消息分页 |
+| `GET` | `/api/admin/stats/overview` | 用户 / 会话 / 消息 / AI 消息数 |
+| `GET` | `/api/admin/stats/risk` | 风险看板：各风险等级的会话数（SQL 聚合，不暴露情绪标签） |
+
+> 分页参数统一默认 `pageNum=1`、`pageSize=10`，上限 100（service 层收敛）。
+> 暂未实现：头像上传、注销账号、数据导出。
+
+### 4.4 权限拦截边界
 
 - `@CheckSessionOwner`：业务方法前校验 `sessionId` 与当前用户资源归属（水平越权）。
 - `@RequireAdmin`：管理类方法前校验管理员身份（垂直越权）。
@@ -610,7 +628,13 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
 8. 风险等级与风险描述的映射统一放 `RiskLevel` 枚举，**不在业务代码里手写 switch / Map**；新增等级只改枚举一处。
 9. **注释用 `//` 行注释，不用 `/** */` 块**；只写“为什么”（踩过的坑、反直觉的取舍），不写“是什么”。
 10. **一个方法只做一件事，禁止方法套方法**：不要 `alignXxx` / `findXxx` 这种小 helper 链，除非它真被复用且需要单独测试。
-11. **简单优先**：能整数就别浮点 + `Math.ceil`；能一行 `if` 就别上设计模式；没有第二个实现前不抽接口。（完整清单见 PRD §7.1）
+11. **简单优先**：能整数就别浮点 + `Math.ceil`；能一行 `if` 就别上设计模式；没有第二个实现前不抽接口；能用 for 循环看懂的就别写流。（完整清单见 PRD §7.1）
+12. **纵深防御**：归属/权限校验不只靠 AOP 切面。切面挡在"入口"，service 方法内再兜一层——
+    · 会话类：`checkSessionOwner(sessionId, userId)`，所有涉及会话的 service 方法都调；
+    · 管理类：**写操作**（改状态、重置密码）在 service 内 `assertAdmin(adminUserId)`，读接口只靠切面，避免每次多查一次用户表。
+    这样新增入口、内部调用、或有人绕过 controller 直接调 service 时，仍然拦得住。
+13. **数据不自己编**：写校验、默认值、长度上限之前，先查现状——建表语句、实体字段、已有 DTO 的 `@Size`。
+    例：`session_title` 是 `varchar(200)`，创建与重命名都必须是 200，不能随手写 50。
 
 ### 10.3 记忆层约定（M3 定稿）
 
