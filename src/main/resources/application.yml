@@ -50,6 +50,14 @@ memory:
   compact:
     threshold: 30
     keep: 10
+rag:
+  recall-top-k: 10      # 向量粗召回条数，交给 rerank 挑
+  rerank:
+    enabled: true
+    model: BAAI/bge-reranker-v2-m3
+    base-url: https://api.siliconflow.cn
+    api-key: ${SILICONFLOW_API_KEY}
+    timeout-ms: 3000
 logging:
   level:
     ConsultationMessageMapper: debug
