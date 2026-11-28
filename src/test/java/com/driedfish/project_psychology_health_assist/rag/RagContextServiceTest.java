@@ -1,0 +1,161 @@
+package com.driedfish.project_psychology_health_assist.rag;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+// 检索编排测试：召回 → rerank → 拼上下文，全部用 mock
+@ExtendWith(MockitoExtension.class)
+class RagContextServiceTest {
+
+    @Mock
+    private VectorStore vectorStore;
+    @Mock
+    private RerankService rerankService;
+
+    private RagContextService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new RagContextService(vectorStore, rerankService, 10);
+    }
+
+    @Test
+    @DisplayName("中文提问：检索词用原话，不用改写词")
+    void 中文用原话() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+
+        service.buildContext("我最近总睡不好", "失眠");
+
+        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(captor.capture());
+        assertEquals("我最近总睡不好", captor.getValue().getQuery());
+        assertEquals(10, captor.getValue().getTopK());
+    }
+
+    @Test
+    @DisplayName("非中文提问：检索词用改写词（中文），否则英文打中文语料命中差")
+    void 英文用改写词() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+
+        service.buildContext("What are the symptoms of depression?", "抑郁症 症状");
+
+        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(captor.capture());
+        assertEquals("抑郁症 症状", captor.getValue().getQuery());
+    }
+
+    @Test
+    @DisplayName("非中文提问但改写为空：退回原话，不能什么都不查")
+    void 英文改写为空退回原话() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+
+        service.buildContext("I feel tired", "");
+
+        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(captor.capture());
+        assertEquals("I feel tired", captor.getValue().getQuery());
+    }
+
+    @Test
+    @DisplayName("中文提问且关键词被原话包含：仍然用原话")
+    void 关键词去重() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+
+        service.buildContext("失眠怎么办", "失眠");
+
+        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(captor.capture());
+        assertEquals("失眠怎么办", captor.getValue().getQuery());
+    }
+
+    @Test
+    @DisplayName("正常链路：rerank 结果被拼成参考资料")
+    void 拼装参考资料() {
+        List<Document> recalled = List.of(
+                new Document("d0", "文档0", Map.of()), new Document("d1", "文档1", Map.of()));
+        List<Document> reranked = List.of(new Document("d1", "文档1", Map.of()));
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(recalled);
+        when(rerankService.rerank(any(), any())).thenReturn(reranked);
+
+        String context = service.buildContext("失眠", "失眠");
+
+        assertNotNull(context);
+        assertTrue(context.contains("文档1"));
+        assertTrue(context.contains("请优先依据以上资料回答"));
+    }
+
+    @Test
+    @DisplayName("召回为空：不注入")
+    void 召回为空() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+
+        assertNull(service.buildContext("失眠", "失眠"));
+    }
+
+    @Test
+    @DisplayName("rerank 结果为空：不注入（宁可没有，也不塞无关资料）")
+    void rerank为空() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(new Document("d0", "文档0", Map.of())));
+        when(rerankService.rerank(any(), any())).thenReturn(List.of());
+
+        assertNull(service.buildContext("失眠", "失眠"));
+    }
+
+    @Test
+    @DisplayName("来源优先级：权威文档优先，问答语料只做兜底")
+    void 权威文档优先() {
+        Document qa1 = new Document("psychology_data.txt#1", "问答语料1", Map.of());
+        Document qa2 = new Document("psychology_data.txt#2", "问答语料2", Map.of());
+        Document who = new Document("depression.md#2", "WHO权威文档", Map.of());
+        // rerank 把问答语料排在了前面
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa1, who, qa2));
+        when(rerankService.rerank(any(), any())).thenReturn(List.of(qa1, who, qa2));
+
+        String context = service.buildContext("失眠", "失眠");
+
+        assertNotNull(context);
+        // WHO 应排在第一段，问答语料补在后面
+        assertTrue(context.indexOf("WHO权威文档") < context.indexOf("问答语料1"),
+                "权威文档应排在问答语料之前");
+    }
+
+    @Test
+    @DisplayName("只有问答语料时仍然注入（兜底生效）")
+    void 只有问答语料也注入() {
+        Document qa = new Document("psychology_data.txt#1", "问答语料1", Map.of());
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa));
+        when(rerankService.rerank(any(), any())).thenReturn(List.of(qa));
+
+        String context = service.buildContext("失眠", "失眠");
+
+        assertNotNull(context);
+        assertTrue(context.contains("问答语料1"));
+    }
+
+    @Test
+    @DisplayName("检索异常：降级为不注入")
+    void 检索异常降级() {
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenThrow(new RuntimeException("redis down"));
+
+        assertNull(service.buildContext("失眠", "失眠"));
+    }
+}
