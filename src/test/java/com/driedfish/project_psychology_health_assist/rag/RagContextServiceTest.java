@@ -39,33 +39,33 @@ class RagContextServiceTest {
     }
 
     @Test
-    @DisplayName("中文提问：检索词用原话，不用改写词")
-    void 中文用原话() {
+    @DisplayName("有 searchQuery 就用它，不用原话")
+    void 优先用searchQuery() {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
-        service.buildContext("我最近总睡不好", "失眠");
+        service.buildContext("我最近总睡不好", "失眠缓解方法");
 
         ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(vectorStore).similaritySearch(captor.capture());
-        assertEquals("我最近总睡不好", captor.getValue().getQuery());
+        assertEquals("失眠缓解方法", captor.getValue().getQuery());
         assertEquals(10, captor.getValue().getTopK());
     }
 
     @Test
-    @DisplayName("非中文提问：检索词用改写词（中文），否则英文打中文语料命中差")
-    void 英文用改写词() {
+    @DisplayName("零信息的追问：靠模型解析出的检索词，原话不能直接用")
+    void 追问用解析后的检索词() {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
-        service.buildContext("What are the symptoms of depression?", "抑郁症 症状");
+        service.buildContext("然后呢", "失眠缓解步骤");
 
         ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(vectorStore).similaritySearch(captor.capture());
-        assertEquals("抑郁症 症状", captor.getValue().getQuery());
+        assertEquals("失眠缓解步骤", captor.getValue().getQuery());
     }
 
     @Test
-    @DisplayName("非中文提问但改写为空：退回原话，不能什么都不查")
-    void 英文改写为空退回原话() {
+    @DisplayName("searchQuery 为空：退回原话，不能什么都不查")
+    void 空searchQuery退回原话() {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
         service.buildContext("I feel tired", "");
@@ -76,15 +76,9 @@ class RagContextServiceTest {
     }
 
     @Test
-    @DisplayName("中文提问且关键词被原话包含：仍然用原话")
-    void 关键词去重() {
-        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
-
-        service.buildContext("失眠怎么办", "失眠");
-
-        ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-        verify(vectorStore).similaritySearch(captor.capture());
-        assertEquals("失眠怎么办", captor.getValue().getQuery());
+    @DisplayName("原话和 searchQuery 都为空：不检索")
+    void 都为空不检索() {
+        assertNull(service.buildContext("", ""));
     }
 
     @Test
@@ -121,11 +115,11 @@ class RagContextServiceTest {
     }
 
     @Test
-    @DisplayName("来源优先级：权威文档优先，问答语料只做兜底")
+    @DisplayName("来源优先级：按 metadata.source 判断问答语料")
     void 权威文档优先() {
-        Document qa1 = new Document("psychology_data.txt#1", "问答语料1", Map.of());
-        Document qa2 = new Document("psychology_data.txt#2", "问答语料2", Map.of());
-        Document who = new Document("depression.md#2", "WHO权威文档", Map.of());
+        Document qa1 = new Document("qa1", "问答语料1", Map.of("source", "psychology_data.txt"));
+        Document qa2 = new Document("qa2", "问答语料2", Map.of("source", "psychology_data.txt"));
+        Document who = new Document("who1", "WHO权威文档", Map.of("source", "depression.md"));
         // rerank 把问答语料排在了前面
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa1, who, qa2));
         when(rerankService.rerank(any(), any())).thenReturn(List.of(qa1, who, qa2));
@@ -136,6 +130,21 @@ class RagContextServiceTest {
         // WHO 应排在第一段，问答语料补在后面
         assertTrue(context.indexOf("WHO权威文档") < context.indexOf("问答语料1"),
                 "权威文档应排在问答语料之前");
+    }
+
+    @Test
+    @DisplayName("metadata 缺 source 时用 id 前缀兜底")
+    void 无metadata用id兜底() {
+        Document qa = new Document("psychology_data.txt#9", "问答语料", Map.of());
+        Document who = new Document("depression.md#2", "WHO权威文档", Map.of());
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa, who));
+        when(rerankService.rerank(any(), any())).thenReturn(List.of(qa, who));
+
+        String context = service.buildContext("失眠", "失眠");
+
+        assertNotNull(context);
+        assertTrue(context.indexOf("WHO权威文档") < context.indexOf("问答语料"),
+                "id 兜底也要能识别出问答语料");
     }
 
     @Test
