@@ -63,7 +63,7 @@ public class RagAbTestRunner implements ApplicationRunner {
         boolean metadataPrinted = false;
 
         for (CaseStudy item : CASES) {
-            String rewrite = turnScreenService.screen(item.question()).searchQuery();
+            String rewrite = turnScreenService.screen(item.question(), TurnScreenService.ScreenContext.empty()).searchQuery();
             for (Map.Entry<String, String> query : queries(item.question(), rewrite).entrySet()) {
                 List<Document> ranked = rerankService.rerank(query.getValue(),
                         vectorStore.similaritySearch(

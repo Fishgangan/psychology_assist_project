@@ -15,7 +15,8 @@ import redis.clients.jedis.JedisPooled;
 public class RagIntentStore {
 
     private static final String KEY_PREFIX = "rag_intent:";
-    private static final long TTL_SECONDS = 30 * 60;
+    // 一天足够：换话题靠覆盖重置，TTL 只负责回收"不再回来"的会话
+    private static final long TTL_SECONDS = 24 * 60 * 60;
 
     private final JedisPooled jedisPooled;
 

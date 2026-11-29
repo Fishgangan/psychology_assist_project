@@ -4,12 +4,14 @@ import com.driedfish.project_psychology_health_assist.common.DTO.command.Consult
 import com.driedfish.project_psychology_health_assist.common.DTO.response.ConsultationMessageResponseDTO;
 import com.driedfish.project_psychology_health_assist.common.entity.ConsultationSession;
 import com.driedfish.project_psychology_health_assist.rag.RagContextService;
+import com.driedfish.project_psychology_health_assist.rag.RagIntentStore;
 import com.driedfish.project_psychology_health_assist.service.ConsultationMessageService;
 import com.driedfish.project_psychology_health_assist.service.ConsultationSessionService;
 import com.driedfish.project_psychology_health_assist.service.EmotionAnalysisService;
 import com.driedfish.project_psychology_health_assist.util.SessionUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -24,6 +26,7 @@ import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 @Slf4j
@@ -33,6 +36,7 @@ public class PsychologicalSupportService {
     private String currentAiModel;
     private final ChatClient chatClient;
     private final RagContextService ragContextService;
+    private final RagIntentStore ragIntentStore;
     private final ConsultationSessionService consultationSessionService;
     private final ConsultationMessageService consultationMessageService;
     private final EmotionAnalysisService emotionAnalysisService;
@@ -41,6 +45,7 @@ public class PsychologicalSupportService {
     public PsychologicalSupportService(
             @Qualifier("chat") ChatClient chatClient,
             RagContextService ragContextService,
+            RagIntentStore ragIntentStore,
             ConsultationSessionService consultationSessionService,
             ConsultationMessageService consultationMessageService,
             EmotionAnalysisService emotionAnalysisService,
@@ -50,6 +55,7 @@ public class PsychologicalSupportService {
 
         this.chatClient=chatClient;
         this.ragContextService=ragContextService;
+        this.ragIntentStore=ragIntentStore;
         this.consultationSessionService=consultationSessionService;
         this.consultationMessageService=consultationMessageService;
         this.emotionAnalysisService=emotionAnalysisService;
@@ -112,12 +118,19 @@ public class PsychologicalSupportService {
                 .flatMapMany(userMessageId ->{
                     StringBuilder aiResponse=new StringBuilder();
                     //调用AI助手
-                    // 前置判定：一次小模型调用拿到「风险」「是否需要知识」「检索词」
-                    TurnScreenService.TurnScreen screen = turnScreenService.screen(userMessage);
-                    String knowledge = screen.needKnowledge()
-                            ? ragContextService.buildContext(userMessage, screen.searchQuery())
-                            : null;
+                    // 先装配记忆：前置判定需要上一轮对话，判断本轮是否依赖上文
                     List<Message> messages = conversationMemoryService.prepare(conversationId, dbSessionId, userMessage);
+                    TurnScreenService.ScreenContext context = new TurnScreenService.ScreenContext(
+                            lastUserUtterance(messages), lastAiTail(messages, 120), ragIntentStore.get(conversationId));
+                    TurnScreenService.TurnScreen screen = turnScreenService.screen(userMessage, context);
+                    // 依赖上文的追问也检索：用户问"那怎么办"时最需要具体办法
+                    boolean needRetrieval = screen.needKnowledge() || screen.needContext();
+                    String knowledge = null;
+                    if (needRetrieval) {
+                        knowledge = ragContextService.buildContext(userMessage, screen.searchQuery());
+                        // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
+                        ragIntentStore.save(conversationId, screen.searchQuery());
+                    }
                     if (screen.risk() >= 2) {
                         messages = appendCrisisDirective(messages);
                     }
@@ -176,6 +189,33 @@ public class PsychologicalSupportService {
                 }  );
 
 
+    }
+
+    // 上一条用户消息（不含当前这句），用于判断追问是否依赖上文
+    private String lastUserUtterance(List<Message> messages) {
+        List<String> userTexts = new ArrayList<>();
+        for (Message message : messages) {
+            if (message instanceof UserMessage user) {
+                userTexts.add(user.getText());
+            }
+        }
+        // 最后一条是当前这句，取它前面那条
+        return userTexts.size() >= 2 ? userTexts.get(userTexts.size() - 2) : "";
+    }
+
+    // 上一条 AI 回复的尾部：AI 的建议和反问都在结尾，追问时最需要这段
+    private String lastAiTail(List<Message> messages, int maxChars) {
+        List<String> aiTexts = new ArrayList<>();
+        for (Message message : messages) {
+            if (message instanceof AssistantMessage ai) {
+                aiTexts.add(ai.getText());
+            }
+        }
+        if (aiTexts.isEmpty()) {
+            return "";
+        }
+        String last = aiTexts.get(aiTexts.size() - 1);
+        return last.length() <= maxChars ? last : last.substring(last.length() - maxChars);
     }
 
     // 前置判定为高风险时，把危机提示追加到 system 提示词末尾（保持只有一条 system）

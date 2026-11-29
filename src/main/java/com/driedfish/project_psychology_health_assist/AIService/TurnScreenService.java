@@ -16,7 +16,20 @@ import org.springframework.util.StringUtils;
 @Service
 public class TurnScreenService {
 
-    public record TurnScreen(int risk, boolean needKnowledge, String searchQuery, boolean selfRelated) {
+    public record TurnScreen(int risk, boolean needKnowledge, boolean needContext, String searchQuery, boolean selfRelated) {
+    }
+
+    // 判定所需的对话上下文：构造时就保证非 null，拼输入时不用再判空
+    public record ScreenContext(String lastUserUtterance, String lastAiTail, String lastIntent) {
+        public ScreenContext {
+            lastUserUtterance = lastUserUtterance == null ? "" : lastUserUtterance;
+            lastAiTail = lastAiTail == null ? "" : lastAiTail;
+            lastIntent = lastIntent == null ? "" : lastIntent;
+        }
+
+        public static ScreenContext empty() {
+            return new ScreenContext("", "", "");
+        }
     }
 
     private final ChatClient turnScreenClient;
@@ -34,17 +47,23 @@ public class TurnScreenService {
         this.objectMapper = objectMapper;
     }
 
-    public TurnScreen screen(String userMessage) {
-        TurnScreen result = doScreen(userMessage);
-        log.info("前置判定：risk={} needKnowledge={} selfRelated={} searchQuery={}",
-                result.risk(), result.needKnowledge(), result.selfRelated(), result.searchQuery());
+    // context：上一轮用户消息、上一轮 AI 回复尾部、上一轮检索意图，用来判断本轮是否依赖上文
+    public TurnScreen screen(String userMessage, ScreenContext context) {
+        TurnScreen result = doScreen(userMessage, context);
+        log.info("前置判定：risk={} needKnowledge={} needContext={} selfRelated={} searchQuery={}",
+                result.risk(), result.needKnowledge(), result.needContext(),
+                result.selfRelated(), result.searchQuery());
         return result;
     }
 
-    private TurnScreen doScreen(String userMessage) {
+    private TurnScreen doScreen(String userMessage, ScreenContext context) {
+        String input = "上次检索意图（可能为空）：\n" + context.lastIntent()
+                + "\n\n上一轮用户（可能为空）：\n" + context.lastUserUtterance()
+                + "\n\n上一轮 AI 回复尾部（可能为空）：\n" + context.lastAiTail()
+                + "\n\n本轮用户：\n" + userMessage;
         try {
             String content = turnScreenClient.prompt()
-                    .user(PromptManage.TURN_SCREEN_PROMPT + "\n用户发言：\n" + userMessage)
+                    .user(PromptManage.TURN_SCREEN_PROMPT + "\n" + input)
                     .call()
                     .content();
             TurnScreen parsed = parse(content, userMessage);
@@ -55,7 +74,8 @@ public class TurnScreenService {
             log.warn("前置判定调用失败，回落关键词", e);
         }
         // 回落：词表判定，查询词用原话；判定失败时保守当作"涉及自身"，照常做情绪分析
-        return new TurnScreen(riskAssessor.assess(userMessage), ragGate.shouldRetrieve(userMessage), userMessage, true);
+        return new TurnScreen(riskAssessor.assess(userMessage), ragGate.shouldRetrieve(userMessage),
+                false, userMessage, true);
     }
 
     private TurnScreen parse(String content, String userMessage) {
@@ -73,7 +93,7 @@ public class TurnScreenService {
             int risk = Math.max(0, Math.min(2, screen.risk()));
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
-            return new TurnScreen(risk, screen.needKnowledge(), query, screen.selfRelated());
+            return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query, screen.selfRelated());
         } catch (Exception e) {
             log.warn("前置判定 JSON 解析失败：{}", content);
             return null;

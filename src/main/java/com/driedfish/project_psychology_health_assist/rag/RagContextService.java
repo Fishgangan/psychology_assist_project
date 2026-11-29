@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 // RAG 检索：粗召回 → rerank → 拼「参考资料」。
 // 用改写词而不是用户原话：口语化问句和英文提问都能落到同一套中文语料上。
@@ -29,11 +28,9 @@ public class RagContextService {
     // 注入几块
     private static final int TOP_N = 3;
     // 问答语料只做兜底：它对口语问题很敏感，但内容不如 WHO / 素养十条权威
-    // 用 id 前缀判断而不是 metadata.source：
-    // RedisVectorStore(1.0.3) 检索只回 distance / vector_score，入库时的自定义 metadata 全丢了
+    // 用 id 前缀判断而不是 metadata.source 兜底：
+    // RedisVectorStore(1.0.3) 早期版本检索只回 distance / vector_score，自定义 metadata 会丢
     private static final String QA_SOURCE = "psychology_data.txt";
-    // 出现任意一个中文字符就按"中文提问"处理
-    private static final Pattern CHINESE = Pattern.compile("[\\u4e00-\\u9fa5]");
 
     public RagContextService(VectorStore vectorStore,
                              RerankService rerankService,
@@ -69,16 +66,14 @@ public class RagContextService {
         }
     }
 
-    // 检索词按语言分流：
-    // · 中文提问 → 用原话。A/B 实测（8 题）：原话 top1 3/8，改写 3/8，混合 2/8——
-    //   改写零收益，混合还会把"双相和抑郁有什么区别"的 top1 从双相挤成抑郁；
-    // · 非中文提问 → 用改写词（模型已翻成中文）。原话是英文去打中文语料命中明显变差。
+    // 检索词优先用模型给的 searchQuery：它已结合上下文解析过，
+    // 「然后呢」这种零信息的追问也能变成「失眠缓解步骤」；
+    // 只有模型没给词时才退回原话。needContext 只负责门控，不参与这里的选择。
     private String buildQuery(String userMessage, String searchQuery) {
-        String original = StringUtils.hasText(userMessage) ? userMessage.strip() : "";
-        if (CHINESE.matcher(original).find()) {
-            return StringUtils.truncate(original, 100);
+        if (StringUtils.hasText(searchQuery)) {
+            return searchQuery;
         }
-        return StringUtils.hasText(searchQuery) ? searchQuery : StringUtils.truncate(original, 100);
+        return StringUtils.hasText(userMessage) ? StringUtils.truncate(userMessage.strip(), 100) : "";
     }
 
     // 来源优先级：先取权威文档（WHO / 素养十条等），不够 TOP_N 才用问答语料补。
@@ -105,8 +100,11 @@ public class RagContextService {
     }
 
     private boolean isQaCorpus(Document doc) {
-        // id 形如 "psychology_data.txt#9"，前缀就是来源文件名
-        return doc.getId() != null && doc.getId().startsWith(QA_SOURCE);
+        // 检查文档来源是否为问答语料
+        Object source = doc.getMetadata().get("source");
+        // 如果 source 字段为空，尝试使用 id 字段
+        String name=source!=null?String.valueOf(source):doc.getId();
+        return name != null && name.startsWith(QA_SOURCE);
     }
 
     private String formatContext(List<Document> docs) {
