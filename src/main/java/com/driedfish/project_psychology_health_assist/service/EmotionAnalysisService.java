@@ -1,6 +1,7 @@
 package com.driedfish.project_psychology_health_assist.service;
 import com.driedfish.project_psychology_health_assist.AIService.PromptManage;
 import com.driedfish.project_psychology_health_assist.AIService.RiskAssessor;
+import com.driedfish.project_psychology_health_assist.AIService.memory.MemoryTextTruncator;
 import com.driedfish.project_psychology_health_assist.common.DTO.internal.EmotionResult;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.ConsultationMessageResponseDTO;
 import com.driedfish.project_psychology_health_assist.enumClass.RiskLevel;
@@ -97,14 +98,16 @@ public class EmotionAnalysisService {
             log.warn("session 情绪总结失败",e);
 
     }}
+    // 每条消息保留的字符数：情绪往往在结尾才说出来（"真的撑不住了"），只留开头会漏判
+    private static final int EMOTION_MSG_CHARS = 120;
+
     // 构建情绪分析提示
     private String buildEmotionAnalysisPrompt(List<ConsultationMessageResponseDTO> recent) {
         StringBuilder sb = new StringBuilder(PromptManage.EMOTION_COMPLETE_ANALYSIS_PROMPT);
         for (ConsultationMessageResponseDTO msg : recent) {
             String tag = StringUtils.hasText(msg.getEmotionTag()) ? msg.getEmotionTag() : "未标注";
             sb.append("[").append(tag).append("] ")
-                    //减少消息长度，避免过度消耗模型资源
-                    .append(StringUtils.truncate(msg.getContent(), 60))
+                    .append(MemoryTextTruncator.headAndTail(msg.getContent(), EMOTION_MSG_CHARS))
                     .append("\n");
         }
         return sb.toString();

@@ -30,6 +30,8 @@ public class MemoryCompactor {
     private final int threshold;
     // 保留最新消息数：超过就裁掉
     private final int keep;
+    // 压缩时每条消息保留的字符数：AI 的建议和反问在结尾，只留开头会丢关键信息
+    private static final int COMPACT_ENTRY_CHARS = 200;
 
     public MemoryCompactor(@Qualifier("memoryCompact") ChatClient memoryCompactClient,
                            ConversationMemoryStore store,
@@ -70,11 +72,15 @@ public class MemoryCompactor {
 
     }
 
+
+
     //调用 memoryCompact 通道生成新摘要（纯模型调用，不写库）。
     public String summarize(String oldSummary, List<MemoryEntry> entries) {
         String prompt=PromptManage.MEMORY_COMPACT_PROMPT
                 + "\n旧摘要：\n" + (StringUtils.hasText(oldSummary) ? oldSummary : "无")
-                + "\n新增对话：\n" + entries.stream().map(entry -> entry.type() + " " +StringUtils.truncate((entry.content()),60)).collect(Collectors.joining("\n"));
+                + "\n新增对话：\n" + entries.stream()
+                        .map(entry -> entry.type() + " " + MemoryTextTruncator.headAndTail(entry.content(), COMPACT_ENTRY_CHARS))
+                        .collect(Collectors.joining("\n"));
         String content=memoryCompactClient.prompt().user(prompt).call().content();
         return StringUtils.hasText(content) ? content.trim() : null;
     }

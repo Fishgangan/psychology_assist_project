@@ -17,7 +17,7 @@ public class ChatContextAssembler {
     // 历史 AI 消息截断长度：回复常达 600+ tokens，不截会持续膨胀；500 字能保住中间要点
     private static final int MAX_HISTORY_AI_CHARS = 500;
 
-    // 历史用户消息截断长度：可能粘贴长文本，但信息密度更高，额度与 AI 一致
+    // 历史用户消息截断长度：可能粘贴长文本，但信息密度更高，额度比AI少一点
     private static final int MAX_HISTORY_USER_CHARS = 300;
 
     // 摘要段落的标题，便于模型区分"背景记忆"和"角色设定"
