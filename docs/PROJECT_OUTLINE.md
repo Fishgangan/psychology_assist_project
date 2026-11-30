@@ -320,7 +320,7 @@ src/main/resources/data/
 | username / email / phone | varchar | 唯一 |
 | password | varchar | BCrypt |
 | nickname / avatar | varchar | |
-| gender / birthday | tinyint / date | 画像静态来源；gender 约定 **1 男 / 2 女 / NULL 未设置** |
+| gender / birthday | tinyint / date | 画像静态来源；gender 约定 **1 男 / 2 女 / 3 武装直升机 / 4 沃尔玛购物袋 / 5 粉色电冰箱 / 6 黑白大彩电 / NULL 未设置**（后端不校验范围，值只在前端定义） |
 | user_type | tinyint | 1-普通 2-管理员 |
 | status | tinyint | 0-禁用 1-正常 |
 

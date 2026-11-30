@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import Avatar from '../../components/Avatar'
 import { getCurrentUser, updatePassword, updateProfile, uploadAvatar } from '../../api/user'
+import { GENDER_OPTIONS } from '../../lib/gender'
 
 interface Props {
   open: boolean
@@ -188,8 +189,11 @@ export default function SettingsModal({ open, onClose, onUpdated }: Props) {
                 className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-400"
               >
                 <option value="">不设置</option>
-                <option value="1">男</option>
-                <option value="2">女</option>
+                {GENDER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </label>
             <button

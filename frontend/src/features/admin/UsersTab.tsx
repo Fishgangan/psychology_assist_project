@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchUserDetail, fetchUsers, resetUserPassword, updateUserStatus } from '../../api/admin'
+import { genderLabel } from '../../lib/gender'
 import type { UserDetail, UserInfo } from '../../types/api'
 
 const PAGE_SIZE = 10
@@ -221,6 +222,7 @@ export default function UsersTab() {
                 ['昵称', detail.nickname || '-'],
                 ['邮箱', detail.email || '-'],
                 ['手机', detail.phone || '-'],
+                ['性别', genderLabel(detail.gender)],
                 ['生日', detail.birthday || '-'],
                 ['角色', detail.userType === 2 ? '管理员' : '普通用户'],
                 ['状态', detail.status === 1 ? '正常' : '禁用'],

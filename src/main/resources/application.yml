@@ -70,7 +70,7 @@ rag:
     base-url: https://api.siliconflow.cn
     api-key: ${SILICONFLOW_API_KEY}
     timeout-ms: 3000
-logging:
-  level:
-    ConsultationMessageMapper: debug
-    org.springframework.ai.chat.client.advisor: DEBUG
+##logging:
+  ##level:
+    ##ConsultationMessageMapper: debug
+    ##org.springframework.ai.chat.client.advisor: DEBUG

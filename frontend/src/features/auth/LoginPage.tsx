@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { login, register } from '../../api/auth'
+import { GENDER_OPTIONS } from '../../lib/gender'
 import { useAuthStore } from '../../stores/auth'
 
 type Mode = 'login' | 'register'
@@ -131,8 +132,11 @@ export default function LoginPage() {
                   onChange={(event) => setGender(event.target.value)}
                 >
                   <option value="">不填</option>
-                  <option value="1">男</option>
-                  <option value="2">女</option>
+                  {GENDER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
               </label>
             </>
