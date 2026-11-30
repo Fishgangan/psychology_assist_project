@@ -6,6 +6,8 @@ import org.springframework.ai.vectorstore.redis.RedisVectorStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import redis.clients.jedis.DefaultJedisClientConfig;
+import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.JedisPooled;
 import org.springframework.ai.vectorstore.redis.RedisVectorStore.MetadataField;
 
@@ -20,9 +22,16 @@ public class RagConfig {
     @Value("${spring.data.redis.port}")
     private int redisPort;
 
+    // 没有默认值，没配 REDIS_PASSWORD 启动就会失败——密码错一次的代价比启动失败大
+    @Value("${spring.data.redis.password}")
+    private String redisPassword;
+
     @Bean
     public JedisPooled jedisPooled() {
-        return new JedisPooled(redisHost, redisPort);
+        DefaultJedisClientConfig config = DefaultJedisClientConfig.builder()
+                .password(redisPassword)
+                .build();
+        return new JedisPooled(new HostAndPort(redisHost, redisPort), config);
     }
 
     @Bean
@@ -34,7 +43,10 @@ public class RagConfig {
                         MetadataField.text("title"),
                         MetadataField.text("section")
                 )
-                .initializeSchema(true)
+                // 索引改为手动创建：Spring AI 建索引前要取 embeddingModel.dimensions()，
+                // 模型名不在它内置表里时会真调一次 embed，拿不到维度就生成非法 FT.CREATE（DIM 参数错位），
+                // 整个应用起不来。建索引命令见 docs/PROJECT_OUTLINE.md §11。
+                .initializeSchema(false)
                 .build();
     }
 }

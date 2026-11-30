@@ -33,7 +33,7 @@ export default function SessionSidebar({ sessions, activeId, onNew, onSelect, on
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="border-b border-slate-100 px-4 py-4">
         <div className="text-base font-semibold text-slate-800">心屿</div>
-        <p className="mt-0.5 text-xs text-slate-400">心理支持助手</p>
+        <p className="mt-0.5 text-xs text-slate-400">小鱼鱼 · 心理支持助手</p>
         <button
           type="button"
           onClick={onNew}
