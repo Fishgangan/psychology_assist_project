@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { MessageList, SessionItem, SessionList } from '../types/api'
+import type { MessageList, SessionEmotion, SessionItem, SessionList } from '../types/api'
 
 export const listSessions = (pageNum = 1, pageSize = 50): Promise<SessionList> =>
   request<SessionList>(`/api/psychological-chat/sessions?pageNum=${pageNum}&pageSize=${pageSize}`)
@@ -21,6 +21,9 @@ export const renameSession = (sessionId: string, title: string): Promise<string>
 
 export const deleteSession = (sessionId: string): Promise<string> =>
   request<string>(`/api/psychological-chat/sessions/${sessionId}`, { method: 'DELETE' })
+
+export const getSessionEmotion = (sessionId: string): Promise<SessionEmotion> =>
+  request<SessionEmotion>(`/api/psychological-chat/sessions/${sessionId}/emotion`)
 
 export const listMessages = (
   sessionId: string,

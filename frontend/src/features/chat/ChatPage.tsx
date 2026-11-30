@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { deleteSession, listMessages, listSessions, startSession } from '../../api/sessions'
+import {
+  deleteSession,
+  getSessionEmotion,
+  listMessages,
+  listSessions,
+  renameSession,
+  startSession,
+} from '../../api/sessions'
 import { streamChat } from '../../api/sse'
 import { useAuthStore } from '../../stores/auth'
-import type { ChatMessage, SessionItem } from '../../types/api'
+import type { ChatMessage, SessionEmotion, SessionItem } from '../../types/api'
 import Composer from './Composer'
+import EmotionPanel from './EmotionPanel'
 import MessageList from './MessageList'
 import SessionSidebar from './SessionSidebar'
 
@@ -18,13 +26,18 @@ export default function ChatPage() {
 
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [emotion, setEmotion] = useState<SessionEmotion | null>(null)
+  const [emotionLoading, setEmotionLoading] = useState(false)
   const [input, setInput] = useState('')
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
   const abortRef = useRef<(() => void) | null>(null)
   // 记录当前 messages 属于哪个会话：新建会话后紧接着 navigate，避免 effect 把刚插进去的消息又覆盖掉
   const loadedForRef = useRef<string | null>(null)
+  // 失败时用来重试上一次的请求
+  const lastSentRef = useRef<{ sessionId: string; text: string } | null>(null)
 
   const refreshSessions = useCallback(async (): Promise<void> => {
     try {
@@ -32,6 +45,17 @@ export default function ChatPage() {
       setSessions(data.sessions)
     } catch (err) {
       setError(toMessage(err))
+    }
+  }, [])
+
+  const loadEmotion = useCallback(async (id: string): Promise<void> => {
+    setEmotionLoading(true)
+    try {
+      setEmotion(await getSessionEmotion(id))
+    } catch {
+      // 情绪接口失败不影响聊天，静默处理
+    } finally {
+      setEmotionLoading(false)
     }
   }, [])
 
@@ -44,6 +68,7 @@ export default function ChatPage() {
     if (!sessionId) {
       loadedForRef.current = null
       setMessages([])
+      setEmotion(null)
       return
     }
     if (loadedForRef.current === sessionId) {
@@ -58,13 +83,50 @@ export default function ChatPage() {
       .catch((err) => {
         if (alive) setError(toMessage(err))
       })
+    void loadEmotion(sessionId)
     return () => {
       alive = false
     }
-  }, [sessionId])
+  }, [sessionId, loadEmotion])
 
   // 离开页面时断开流
   useEffect(() => () => abortRef.current?.(), [])
+
+  const runStream = useCallback(
+    (targetId: string, text: string): void => {
+      lastSentRef.current = { sessionId: targetId, text }
+      setStreaming(true)
+      setError(null)
+      setDraft('')
+      let buffer = ''
+
+      abortRef.current = streamChat(targetId, text, {
+        onDelta: (delta) => {
+          buffer += delta
+          setDraft(buffer)
+        },
+        onDone: () => {
+          setStreaming(false)
+          setDraft('')
+          if (buffer) {
+            setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
+          }
+          void refreshSessions()
+          // 会话情绪分析在服务端异步执行，稍等一下再取
+          window.setTimeout(() => void loadEmotion(targetId), 1500)
+        },
+        onError: (err) => {
+          setStreaming(false)
+          setDraft('')
+          setError(err.message)
+          if (buffer) {
+            setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
+          }
+        },
+      })
+    },
+    [loadEmotion, refreshSessions],
+  )
 
   const send = async (): Promise<void> => {
     const text = input.trim()
@@ -94,41 +156,24 @@ export default function ChatPage() {
       return
     }
 
-    setStreaming(true)
-    setDraft('')
-    let buffer = ''
+    runStream(targetId, text)
+  }
 
-    abortRef.current = streamChat(targetId, text, {
-      onDelta: (delta) => {
-        buffer += delta
-        setDraft(buffer)
-      },
-      onDone: () => {
-        setStreaming(false)
-        if (buffer) {
-          setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
-        }
-        setDraft('')
-        void refreshSessions()
-      },
-      onError: (err) => {
-        setStreaming(false)
-        setError(err.message)
-        if (buffer) {
-          setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
-        }
-        setDraft('')
-      },
-    })
+  const retry = (): void => {
+    const last = lastSentRef.current
+    if (!last || streaming) return
+    runStream(last.sessionId, last.text)
   }
 
   const startNewChat = (): void => {
     abortRef.current?.()
     loadedForRef.current = null
+    lastSentRef.current = null
     setMessages([])
     setDraft('')
     setInput('')
     setStreaming(false)
+    setEmotion(null)
     navigate('/chat')
   }
 
@@ -144,6 +189,15 @@ export default function ChatPage() {
     }
   }
 
+  const rename = async (id: string, title: string): Promise<void> => {
+    try {
+      await renameSession(id, title)
+      void refreshSessions()
+    } catch (err) {
+      setError(toMessage(err))
+    }
+  }
+
   return (
     <div className="flex h-screen bg-slate-50">
       <SessionSidebar
@@ -152,17 +206,18 @@ export default function ChatPage() {
         onNew={startNewChat}
         onSelect={(id) => navigate(`/chat/${id}`)}
         onDelete={removeSession}
+        onRename={rename}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-          <div>
-            <h2 className="text-sm font-medium text-slate-700">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-medium text-slate-700">
               {sessionId ? sessions.find((item) => item.sessionId === sessionId)?.sessionTitle ?? '对话' : '新的对话'}
             </h2>
             <p className="text-xs text-slate-400">你说的每一句都会被认真对待</p>
           </div>
-          <div className="flex items-center gap-3 text-sm text-slate-500">
+          <div className="flex shrink-0 items-center gap-3 text-sm text-slate-500">
             <span>{user?.nickname || user?.username}</span>
             <button
               type="button"
@@ -178,12 +233,34 @@ export default function ChatPage() {
         </header>
 
         {error && (
-          <div className="mx-6 mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">{error}</div>
+          <div className="mx-6 mt-3 flex items-center justify-between gap-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">
+            <span className="truncate">{error}</span>
+            <span className="flex shrink-0 gap-2">
+              {lastSentRef.current && (
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="rounded border border-rose-200 px-2 py-0.5 hover:bg-rose-100"
+                >
+                  重试
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="text-rose-400 hover:text-rose-600"
+              >
+                关闭
+              </button>
+            </span>
+          </div>
         )}
 
         <MessageList messages={messages} draft={draft} streaming={streaming} />
         <Composer value={input} onChange={setInput} onSubmit={send} disabled={streaming} />
       </main>
+
+      <EmotionPanel emotion={emotion} loading={emotionLoading} />
     </div>
   )
 }

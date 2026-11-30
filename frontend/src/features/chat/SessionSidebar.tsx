@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { formatEpoch } from '../../lib/format'
 import type { SessionItem } from '../../types/api'
 
@@ -7,9 +8,27 @@ interface Props {
   onNew: () => void
   onSelect: (id: string) => void
   onDelete: (id: string) => void
+  onRename: (id: string, title: string) => void
 }
 
-export default function SessionSidebar({ sessions, activeId, onNew, onSelect, onDelete }: Props) {
+export default function SessionSidebar({ sessions, activeId, onNew, onSelect, onDelete, onRename }: Props) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+
+  const beginEdit = (session: SessionItem): void => {
+    setEditingId(session.sessionId)
+    setDraft(session.sessionTitle ?? '')
+  }
+
+  const commitEdit = (): void => {
+    if (!editingId) return
+    const title = draft.trim()
+    if (title) {
+      onRename(editingId, title)
+    }
+    setEditingId(null)
+  }
+
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="border-b border-slate-100 px-4 py-4">
@@ -30,27 +49,55 @@ export default function SessionSidebar({ sessions, activeId, onNew, onSelect, on
         )}
         {sessions.map((session) => {
           const active = session.sessionId === activeId
+          const editing = editingId === session.sessionId
           return (
             <div
               key={session.sessionId}
-              onClick={() => onSelect(session.sessionId)}
+              onClick={() => !editing && onSelect(session.sessionId)}
               className={`group mb-1 cursor-pointer rounded-lg px-3 py-2 transition ${
                 active ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm">{session.sessionTitle || '未命名对话'}</span>
-                <button
-                  type="button"
-                  className="hidden shrink-0 text-xs text-slate-400 hover:text-rose-500 group-hover:block"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onDelete(session.sessionId)
+              {editing ? (
+                <input
+                  autoFocus
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onBlur={commitEdit}
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') commitEdit()
+                    if (event.key === 'Escape') setEditingId(null)
                   }}
-                >
-                  删除
-                </button>
-              </div>
+                  className="w-full rounded border border-emerald-300 px-2 py-1 text-sm outline-none"
+                />
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm">{session.sessionTitle || '未命名对话'}</span>
+                  <div className="hidden shrink-0 gap-2 group-hover:flex">
+                    <button
+                      type="button"
+                      className="text-[11px] text-slate-400 hover:text-emerald-600"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        beginEdit(session)
+                      }}
+                    >
+                      改名
+                    </button>
+                    <button
+                      type="button"
+                      className="text-[11px] text-slate-400 hover:text-rose-500"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onDelete(session.sessionId)
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="mt-0.5 text-[11px] text-slate-400">
                 {formatEpoch(session.startTime)} · {session.messageCount} 条
               </div>

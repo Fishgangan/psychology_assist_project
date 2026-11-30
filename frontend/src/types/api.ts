@@ -43,3 +43,21 @@ export interface MessageList {
   messages: ChatMessage[]
   total: number
 }
+
+// 后端返回的会话情绪总结（11 字段的子集，只取前端用得到的）
+export interface SessionEmotionAnalysis {
+  icon?: string
+  label?: string
+  riskLevel?: number
+  riskDescription?: string
+  primaryEmotion?: string
+  keywords?: string[]
+  suggestion?: string
+  improvementSuggestions?: string[]
+  isNegative?: boolean
+}
+
+export interface SessionEmotion {
+  analysis: SessionEmotionAnalysis | null
+  updatedAt: number | null
+}
