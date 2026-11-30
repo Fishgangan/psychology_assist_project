@@ -1,5 +1,6 @@
 package com.driedfish.project_psychology_health_assist.AIService;
 
+import com.driedfish.project_psychology_health_assist.enumClass.RiskSubject;
 import com.driedfish.project_psychology_health_assist.rag.RagGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -8,15 +9,32 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-// 回合前置判定：一次轻量模型调用，同时产出「风险等级」「要不要检索」「检索用的中文查询词」。
-// 为什么不用关键词：词表覆盖不了外语、隐晦表达、第三人称叙述（"我室友说他不想活了"）。
+// 回合前置判定：一次轻量模型调用，同时产出「风险等级/主体」「要不要检索」「检索词」「是否涉及自身」。
+// 为什么不用关键词：词表分不清跳楼机、新闻转述和真实求助，误报比漏报更伤用户体验。
 // 为什么放在生成之前：现有风险分级是流结束后才跑，对当轮回复没有约束力。
-// 失败时回落到关键词（RiskAssessor + RagGate），并用原话当查询词。
+// 失败时按"无风险"处理，系统提示词里的危机红线仍然生效。
 @Slf4j
 @Service
 public class TurnScreenService {
 
-    public record TurnScreen(int risk, boolean needKnowledge, boolean needContext, String searchQuery, boolean selfRelated) {
+    public record TurnScreen(int risk,
+                             boolean needKnowledge,
+                             boolean needContext,
+                             String searchQuery,
+                             boolean selfRelated,
+                             RiskSubject riskSubject,
+                             String riskEvidence) {
+    }
+
+    // 模型返回的原始 JSON 结构：riskSubject 用字符串接，再由 RiskSubject.fromCode 收敛，
+    // 免得模型大小写/拼写飘了直接抛反序列化异常
+    record RawScreen(int risk,
+                     boolean needKnowledge,
+                     boolean needContext,
+                     String searchQuery,
+                     boolean selfRelated,
+                     String riskSubject,
+                     String riskEvidence) {
     }
 
     // 判定所需的对话上下文：构造时就保证非 null，拼输入时不用再判空
@@ -33,16 +51,13 @@ public class TurnScreenService {
     }
 
     private final ChatClient turnScreenClient;
-    private final RiskAssessor riskAssessor;
     private final RagGate ragGate;
     private final ObjectMapper objectMapper;
 
     public TurnScreenService(@Qualifier("turnScreen") ChatClient turnScreenClient,
-                             RiskAssessor riskAssessor,
                              RagGate ragGate,
                              ObjectMapper objectMapper) {
         this.turnScreenClient = turnScreenClient;
-        this.riskAssessor = riskAssessor;
         this.ragGate = ragGate;
         this.objectMapper = objectMapper;
     }
@@ -50,8 +65,8 @@ public class TurnScreenService {
     // context：上一轮用户消息、上一轮 AI 回复尾部、上一轮检索意图，用来判断本轮是否依赖上文
     public TurnScreen screen(String userMessage, ScreenContext context) {
         TurnScreen result = doScreen(userMessage, context);
-        log.info("前置判定：risk={} needKnowledge={} needContext={} selfRelated={} searchQuery={}",
-                result.risk(), result.needKnowledge(), result.needContext(),
+        log.info("前置判定：risk={} subject={} needKnowledge={} needContext={} selfRelated={} searchQuery={}",
+                result.risk(), result.riskSubject(), result.needKnowledge(), result.needContext(),
                 result.selfRelated(), result.searchQuery());
         return result;
     }
@@ -71,11 +86,11 @@ public class TurnScreenService {
                 return parsed;
             }
         } catch (Exception e) {
-            log.warn("前置判定调用失败，回落关键词", e);
+            log.warn("前置判定调用失败，按无风险处理", e);
         }
-        // 回落：词表判定，查询词用原话；判定失败时保守当作"涉及自身"，照常做情绪分析
-        return new TurnScreen(riskAssessor.assess(userMessage), ragGate.shouldRetrieve(userMessage),
-                false, userMessage, true);
+        // 回落：不做风险判断（词表误报太多，已删除），系统提示词里的危机红线仍在；检索词用原话
+        return new TurnScreen(0, ragGate.shouldRetrieve(userMessage),
+                false, userMessage, true, RiskSubject.NONE, "");
     }
 
     private TurnScreen parse(String content, String userMessage) {
@@ -88,12 +103,14 @@ public class TurnScreenService {
             return null;
         }
         try {
-            TurnScreen screen = objectMapper.readValue(content.substring(start, end + 1), TurnScreen.class);
+            RawScreen screen = objectMapper.readValue(content.substring(start, end + 1), RawScreen.class);
             // 模型可能给出越界值，收敛到 0~2
             int risk = Math.max(0, Math.min(2, screen.risk()));
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
-            return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query, screen.selfRelated());
+            String evidence = screen.riskEvidence() == null ? "" : StringUtils.truncate(screen.riskEvidence(), 50);
+            return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query,
+                    screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), evidence);
         } catch (Exception e) {
             log.warn("前置判定 JSON 解析失败：{}", content);
             return null;

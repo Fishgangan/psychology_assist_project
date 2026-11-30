@@ -34,7 +34,7 @@
   1. **流式心理对话**（SSE / Reactor）
   2. **长期记忆**（Redis，按会话保留对话历史）
   3. **情绪分析**（消息级情绪标签 + 会话级情绪总结 JSON）
-  4. **风险分级**（关键词规则 + 情绪标签 + 大模型三方融合）
+  4. **风险分级**（模型判定 + 情绪标签兜底 + 主体分流）
   5. **RAG 知识检索**（Redis 向量库 + 模型判定是否检索 + 查询改写 + 手动注入）
   6. **用户画像**（规划中）
   7. **上下文拼装**（规划中，把 RAG/情绪/记忆/summary 组装进提示词）
@@ -425,28 +425,50 @@ emotionTagClient.prompt().user(EMOTION_ANALYSIS_PROMPT + "\n" + userMessage)
 2. buildEmotionAnalysisPrompt(recent) # 逐条拼 "[情绪标签] 内容"，内容截断 60 字
 3. emotionCompleteClient.call().content()
 4. parseEmotionJson(content)          # 剥离 ```json 围栏 → 截取 {} → readValue → 失败返回 null
-5. riskLevel 三方融合（见 7.5）
+5. riskLevel 模型判定 + 情绪标签兜底（见 7.5）
 6. setRiskLevel / setRiskDescription / setTimestamp(now)
 7. addLastEmotionAnalysis(sessionId, ObjectMapper.writeValueAsString(analysis))
 ```
 
-### 7.5 风险分级（三方融合，取最大值）
+### 7.5 风险分级（模型判定 + 情绪标签兜底）
+
+**当轮（生成前）**：`TurnScreenService` 一次调用产出 `risk / riskSubject / riskEvidence`
 
 ```
-keywordRisk = RiskAssessor.assess(userMessage)            # 关键词：高危→2 中危→1
-emotionRisk = max(assessByEmotion(emotionTag),
-                  assessByEmotion(primaryEmotion))        # 情绪标签：高危情绪→2 负面→1
-modelRisk   = analysis.getRiskLevel()                     # 大模型语义判断（补隐晦表达盲区）
+risk        0/1/2
+riskSubject self 用户本人 / other 身边人 / quote 新闻引用歌词 / none
+riskEvidence 原文片段（≤20 字），用于审计
+```
 
-finalRisk = max(keywordRisk, emotionRisk, modelRisk)
-if (isNegative && finalRisk == 0) finalRisk = 1            # 负面情绪兜底
+按主体分流话术：
 
-RiskLevel level = RiskLevel.fromCode(finalRisk)            # 越界值在此收敛为 0/1/2
+| subject | risk=2 时 |
+|---|---|
+| `self` | 危机干预：先问安全 → 12356 / 400-161-9995 / 110/120 |
+| `other` | 同伴求助：怎么开口、不承诺保密、陪同转介、紧急报警 |
+| `quote` / `none` | 不追加任何危机指令 |
+
+判定失败 → 按无风险处理，系统提示词里的危机红线仍然生效。
+
+**会话级（生成后）**：
+
+```
+emotionRisk = max(assessByEmotion(emotionTag), assessByEmotion(primaryEmotion))
+modelRisk   = analysis.getRiskLevel()
+finalRisk   = max(emotionRisk, modelRisk)
+if (isNegative && finalRisk == 0) finalRisk = 1
+RiskLevel level = RiskLevel.fromCode(finalRisk)          # 越界值收敛为 0/1/2
 analysis.setRiskLevel(level.getCode())
-analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel 同源
+analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 ```
 
-**核心原则：大模型可以"升级"风险，但绝不能"降级"风险。** 关键词命中高危词 → 无论模型怎么说都是 2。
+**为什么删掉文本关键词**
+
+- 「跳楼机这歌真难听」含“跳楼” → 词表判 2；
+- 「听说有人跳楼了」是新闻转述 → 词表也判 2；
+- substring 分不清否定、引用、第三人称，误报对用户信任的伤害大于收益。
+
+风险判断交给模型（它看得懂上下文），情绪标签因为来自有限集合、误报率低，保留为兜底。
 
 ### 7.6 记忆（分层实现）
 
@@ -470,7 +492,7 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
 7. 手搓 `RedisChatMemory`（Spring AI 1.0.3 无原生 Redis 记忆）——后由记忆分层取代，**已删除**
 8. 消息级情绪标签（`message.emotion_tag`）
 9. 会话级情绪分析 JSON（`session.last_emotion_analysis`，11 字段）
-10. 风险分级：关键词 + 情绪标签 + 大模型三方融合
+10. 风险分级：`TurnScreen` 模型判定（含风险主体与证据）+ 情绪标签兜底；文本关键词词表已删除
 11. RAG 基础：`RedisVectorStore` + 手动检索（`RagContextService`，已替代 advisor）
 12. 结构化输出 DTO 拆分：`StreamChatSession` / `StreamChatSessionItem`
 13. 多 ChatClient 装配：`chat` / `emotionTag` / `emotionComplete`
@@ -618,7 +640,8 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
 
 ### 10.1 业务规则
 1. `riskLevel` 语义固定：`0` 情绪稳定 / `1` 需要关注 / `2` 需要心理疏导。
-2. **风险取规则 + 模型最大值**，大模型只能升级不能降级。
+2. **风险由模型判定，情绪标签兜底**；文本关键词词表已删除（分不清“跳楼机”“新闻转述”与真实求助）。
+3. **风险主体决定话术**：`self` 走危机干预、`other` 走同伴求助、`quote`/`none` 不追加指令。
 3. `riskLevel` 与 `riskDescription` **必须同源生成**（单一事实来源，实现为 `RiskLevel` 枚举）。
 4. 情绪分析数据源用 **MySQL 的 message 表**（稳定，不被压缩），不依赖 Redis 记忆。
 5. 会话情绪 JSON 沿用原作者 11 字段格式，字段名不可随意改。
@@ -658,7 +681,16 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
    · 回滚前必须清 `chat_memory:*`——旧实现解析不了新写的 `AI` 类型，记忆是缓存，MySQL 才是真相。
 6. **两类记忆分层**：情景记忆（说了什么，`chat_memory` + 摘要）与语义记忆（关于用户的稳定事实，`user_memory`）**分开存**。事实不要压进摘要（会被稀释），摘要不要当事实库用（会漂移）。
 
-### 10.4 协作方式与改动前自查
+### 10.4 隐私与风险数据的使用边界
+
+1. **风险判定的用途只有两个**：当轮对话（危机话术 / 同伴求助建议）与会话级语气参考。**不做实时监控**。
+2. **数据不额外建表**：消息、会话 JSON、日志已经全部落库，需要时做**离线聚合分析**即可，不为此新增 `crisis_event` 表。
+3. **不做实时告警**。理由：没有受训人员、没有转介流程、没有值班；后台盯着用户反而会摧毁“敢在这里说真话”的前提，过度介入可能起反作用。
+4. **管理端只给聚合数**（`stats/risk` 等级分布），不按个人追踪；分析结论必须脱敏。
+   保留 `GET /api/admin/sessions?riskLevel=` 的手动筛选——需要管理员权限、非推送、只用于看数据。
+5. 若将来公开上线，前提是三条同时满足：用户知情同意、有专业转介通道、告警只由**用户主动求助**触发。
+
+### 10.5 协作方式与改动前自查
 
 **协作规矩**
 

@@ -131,8 +131,10 @@ public class PsychologicalSupportService {
                         // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
                         ragIntentStore.save(conversationId, screen.searchQuery());
                     }
-                    if (screen.risk() >= 2) {
-                        messages = appendCrisisDirective(messages);
+                    // 按"谁有风险"分流话术：本人→危机干预，他人→同伴求助，新闻/引用→不追加
+                    String directive = crisisDirective(screen);
+                    if (directive != null) {
+                        messages = appendDirective(messages, directive);
                     }
                     if (StringUtils.hasText(knowledge)) {
                         messages = appendKnowledge(messages, knowledge);
@@ -218,12 +220,24 @@ public class PsychologicalSupportService {
         return last.length() <= maxChars ? last : last.substring(last.length() - maxChars);
     }
 
-    // 前置判定为高风险时，把危机提示追加到 system 提示词末尾（保持只有一条 system）
-    private List<Message> appendCrisisDirective(List<Message> messages) {
+    // 风险≥2 时按主体选话术：用户自己 → 危机干预；身边人 → 同伴求助；引用/新闻 → 不追加
+    private String crisisDirective(TurnScreenService.TurnScreen screen) {
+        if (screen.risk() < 2) {
+            return null;
+        }
+        return switch (screen.riskSubject()) {
+            case SELF -> PromptManage.CRISIS_ROUND_DIRECTIVE;
+            case OTHER -> PromptManage.PEER_CRISIS_DIRECTIVE;
+            default -> null;
+        };
+    }
+
+    // 把指令追加到 system 提示词末尾（保持只有一条 system）
+    private List<Message> appendDirective(List<Message> messages, String directive) {
         if (messages.isEmpty() || !(messages.get(0) instanceof SystemMessage system)) {
             return messages;
         }
-        messages.set(0, new SystemMessage(system.getText() + PromptManage.CRISIS_ROUND_DIRECTIVE));
+        messages.set(0, new SystemMessage(system.getText() + directive));
         return messages;
     }
 

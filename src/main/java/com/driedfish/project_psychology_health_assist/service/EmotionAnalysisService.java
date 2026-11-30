@@ -76,12 +76,11 @@ public class EmotionAnalysisService {
                 return;
             }
 
-            // 规则引擎兜底 riskLevel
-            int riskLevelMessage = riskAssessor.assess(userMessage);
+            // 情绪标签兜底（文本关键词判定已删除：词表分不清引用和真实求助）
             int riskLevelEmotion = Math.max(riskAssessor.assessByEmotion(emotionTag),
                     riskAssessor.assessByEmotion(analysis.getPrimaryEmotion()));
             int riskModelLevel = analysis.getRiskLevel() == null ? 0 : analysis.getRiskLevel();
-            int riskLevel = Math.max(Math.max(riskLevelMessage, riskLevelEmotion), riskModelLevel);
+            int riskLevel = Math.max(riskLevelEmotion, riskModelLevel);
             if (Boolean.TRUE.equals(analysis.getIsNegative()) && riskLevel == 0) {
                 riskLevel = 1;
             }

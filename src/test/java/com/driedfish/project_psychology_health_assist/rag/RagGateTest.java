@@ -10,10 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // 词表兜底门控的测试：TurnScreen 调用失败时走的就是这套规则
 class RagGateTest {
 
-    private final RagGate gate = new RagGate(new RiskAssessor());
+    private final RagGate gate = new RagGate();
 
     @Test
-    @DisplayName("危机表达：不检索")
+    @DisplayName("危机表达：不含知识信号词，不检索（危机话术由模型判定）")
     void 危机不检索() {
         assertFalse(gate.shouldRetrieve("我想自杀"));
         assertFalse(gate.shouldRetrieve("活着没意思，想结束生命"));
