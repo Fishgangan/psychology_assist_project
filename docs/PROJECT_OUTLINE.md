@@ -292,7 +292,7 @@ src/main/resources/data/
 | username / email / phone | varchar | 唯一 |
 | password | varchar | BCrypt |
 | nickname / avatar | varchar | |
-| gender / birthday | tinyint / date | 画像静态来源 |
+| gender / birthday | tinyint / date | 画像静态来源；gender 约定 **1 男 / 2 女 / NULL 未设置** |
 | user_type | tinyint | 1-普通 2-管理员 |
 | status | tinyint | 0-禁用 1-正常 |
 
@@ -738,8 +738,12 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 - [ ] **改写收益待评估**：`searchQuery` 由模型自由改写，可能引入原话没有的主题，也可能丢信息
   （实测"我睡不好觉"被改写成"失眠"，而语料原文用的就是"睡不好"）。
   先做 A/B 对比：同一批问题分别用「原话」和「改写词」检索，比 top1 命中率与分数，再决定保留改写、还是原话优先。
-- [ ] **检索结果后处理（与 rerank 一起设计）**：单块截断、按 `source#index` 去重、注入总量上限——
-  这些阈值取决于切块粒度与 rerank 取几条，先定 rerank 再定参数，避免返工。
+- [x] ~~**向量索引启动期强依赖 embedding 探测**~~：已由 `RagIndexInitializer` 解决——启动时自己
+  `FT._LIST` 检查 + `FT.CREATE`（维度写死 1024、JSON、`embedding:` 前缀），失败只告警不影响启动。
+  `RedisVectorStore.initializeSchema(false)`。教训保留：Spring AI 1.0.3 的 `dimensions()` 在未知模型下
+  要真调一次 embed，拿不到维度会生成非法 `FT.CREATE`；且索引一直存在时永远测不到这条路径。
+
+> 运维相关内容（Redis 容器参数、持久化验证、故障速查、上线 nginx 配置）见 [`docs/DEPLOY.md`](DEPLOY.md)。
 - [ ] `MemoryTextTruncator` 重构：现在是手写字符循环 + 魔数（`/2`、把 `.` 当句末），计划改成正则切句并按字符预算取头尾。
 
 ---
