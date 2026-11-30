@@ -1,89 +1,172 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import Avatar from '../../components/Avatar'
 import { useAuthStore } from '../../stores/auth'
 import type { ChatMessage } from '../../types/api'
 
 const ASSISTANT_NAME = '小鱼鱼'
+const ASSISTANT_AVATAR = '/xiaoyuyu.png'
 
 interface Props {
   messages: ChatMessage[]
   draft: string
   streaming: boolean
+  hasMore: boolean
+  loadingMore: boolean
+  canRegenerate: boolean
+  onLoadMore: () => void
+  onRegenerate: () => void
 }
 
-export default function MessageList({ messages, draft, streaming }: Props) {
+export default function MessageList({
+  messages,
+  draft,
+  streaming,
+  hasMore,
+  loadingMore,
+  canRegenerate,
+  onLoadMore,
+  onRegenerate,
+}: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
+  const [showJump, setShowJump] = useState(false)
   const user = useAuthStore((state) => state.user)
   const userName = user?.nickname || user?.username || '我'
 
-  // 有新内容就滚到底部
+  const scrollToBottom = (smooth = true): void => {
+    bottomRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' })
+  }
+
+  // 新消息只在用户本来就贴着底部时才自动滚；否则给个"回到底部"的提示
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    if (atBottomRef.current) {
+      scrollToBottom()
+    } else {
+      setShowJump(true)
+    }
   }, [messages, draft])
 
-  return (
-    <div className="flex-1 overflow-y-auto px-6 py-4">
-      {messages.length === 0 && !streaming && (
-        <div className="mx-auto mt-16 max-w-md text-center text-sm text-slate-400">
-          <p className="text-base text-slate-500">今天想聊点什么？</p>
-          <p className="mt-2">可以直接说感觉、说事情，也可以只是叹口气。</p>
-        </div>
-      )}
+  const handleScroll = (): void => {
+    const el = containerRef.current
+    if (!el) return
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    atBottomRef.current = distance < 120
+    if (atBottomRef.current) setShowJump(false)
+  }
 
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        {messages.map((message, index) => {
-          const isUser = message.senderType === 1
-          return (
-            <div
-              key={message.id ?? index}
-              className={`flex items-start gap-2 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+  const copyMessage = (content: string): void => {
+    navigator.clipboard.writeText(content).catch(() => undefined)
+  }
+
+  return (
+    <div className="relative flex-1 overflow-hidden">
+      <div ref={containerRef} className="h-full overflow-y-auto px-4 py-4 sm:px-6" onScroll={handleScroll}>
+        {messages.length === 0 && !streaming && (
+          <div className="mx-auto mt-16 max-w-md text-center text-sm text-slate-400">
+            <p className="text-base text-slate-500">今天想聊点什么？</p>
+            <p className="mt-2">可以直接说感觉、说事情，也可以只是叹口气。</p>
+          </div>
+        )}
+
+        {hasMore && (
+          <div className="mb-4 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500 hover:border-slate-300 disabled:opacity-50"
             >
-              <Avatar name={isUser ? userName : ASSISTANT_NAME} src={isUser ? user?.avatar : undefined} />
-              <div className={`flex max-w-[76%] flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-                <span className="mb-1 text-[11px] text-slate-400">{isUser ? userName : ASSISTANT_NAME}</span>
-                <div
-                  className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                    isUser
-                      ? 'rounded-tr-sm bg-emerald-500 text-white'
-                      : 'rounded-tl-sm bg-white text-slate-700 shadow-sm'
-                  }`}
-                >
-                  {isUser ? (
-                    <span className="whitespace-pre-wrap">{message.content}</span>
+              {loadingMore ? '加载中…' : '加载更早的消息'}
+            </button>
+          </div>
+        )}
+
+        <div className="mx-auto flex max-w-3xl flex-col gap-4">
+          {messages.map((message, index) => {
+            const isUser = message.senderType === 1
+            const isLast = index === messages.length - 1
+            return (
+              <div
+                key={message.id ?? index}
+                className={`group flex items-start gap-2 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+              >
+                <Avatar
+                  name={isUser ? userName : ASSISTANT_NAME}
+                  src={isUser ? user?.avatar : ASSISTANT_AVATAR}
+                />
+                <div className={`flex max-w-[76%] flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                  <span className="mb-1 text-[11px] text-slate-400">{isUser ? userName : ASSISTANT_NAME}</span>
+                  <div
+                    className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                      isUser
+                        ? 'rounded-tr-sm bg-emerald-500 text-white'
+                        : 'rounded-tl-sm bg-white text-slate-700 shadow-sm'
+                    }`}
+                  >
+                    {isUser ? (
+                      <span className="whitespace-pre-wrap">{message.content}</span>
+                    ) : (
+                      <div className="md-body">
+                        <ReactMarkdown>{message.content}</ReactMarkdown>
+                      </div>
+                    )}
+                    {isUser && message.emotionTag && (
+                      <div className="mt-1 text-right text-[11px] text-emerald-50/80">{message.emotionTag}</div>
+                    )}
+                  </div>
+
+                  {/* 操作只在悬停时出现，避免界面太吵 */}
+                  <div className="mt-1 flex gap-3 text-[11px] text-slate-400 opacity-0 transition group-hover:opacity-100">
+                    {!isUser && (
+                      <button type="button" className="hover:text-emerald-600" onClick={() => copyMessage(message.content)}>
+                        复制
+                      </button>
+                    )}
+                    {!isUser && isLast && canRegenerate && !streaming && (
+                      <button type="button" className="hover:text-emerald-600" onClick={onRegenerate}>
+                        重新生成
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+
+          {streaming && (
+            <div className="flex items-start gap-2">
+              <Avatar name={ASSISTANT_NAME} src={ASSISTANT_AVATAR} />
+              <div className="flex max-w-[76%] flex-col">
+                <span className="mb-1 text-[11px] text-slate-400">{ASSISTANT_NAME}</span>
+                <div className="whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-slate-700 shadow-sm">
+                  {draft ? (
+                    <span className="streaming-caret">{draft}</span>
                   ) : (
-                    // AI 回复允许少量 Markdown（加粗、列表），用统一的小样式渲染
-                    <div className="md-body">
-                      <ReactMarkdown>{message.content}</ReactMarkdown>
-                    </div>
-                  )}
-                  {isUser && message.emotionTag && (
-                    <div className="mt-1 text-right text-[11px] text-emerald-50/80">{message.emotionTag}</div>
+                    <span className="text-slate-400">正在输入…</span>
                   )}
                 </div>
               </div>
             </div>
-          )
-        })}
+          )}
 
-        {streaming && (
-          <div className="flex items-start gap-2">
-            <Avatar name={ASSISTANT_NAME} />
-            <div className="flex max-w-[76%] flex-col">
-              <span className="mb-1 text-[11px] text-slate-400">{ASSISTANT_NAME}</span>
-              <div className="whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-slate-700 shadow-sm">
-                {draft ? (
-                  <span className="streaming-caret">{draft}</span>
-                ) : (
-                  <span className="text-slate-400">正在输入…</span>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div ref={bottomRef} />
+          <div ref={bottomRef} />
+        </div>
       </div>
+
+      {showJump && (
+        <button
+          type="button"
+          onClick={() => {
+            scrollToBottom()
+            setShowJump(false)
+          }}
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white px-3 py-1 text-xs text-slate-500 shadow-md ring-1 ring-slate-200"
+        >
+          回到底部 ↓
+        </button>
+      )}
     </div>
   )
 }

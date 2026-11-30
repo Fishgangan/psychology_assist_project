@@ -197,6 +197,19 @@ export default function UsersTab() {
             </p>
             <button
               type="button"
+              className="mt-2 w-full rounded-lg border border-slate-200 py-1.5 text-xs text-slate-600 hover:border-slate-300"
+              onClick={() => {
+                // clipboard 只在 HTTPS / localhost 可用，这里给个降级提示
+                navigator.clipboard
+                  .writeText(resetResult.password)
+                  .then(() => setError('已复制到剪贴板'))
+                  .catch(() => setError('浏览器不允许复制，请手动选中（注意别带空格）'))
+              }}
+            >
+              复制密码
+            </button>
+            <button
+              type="button"
               onClick={() => setResetResult(null)}
               className="mt-5 w-full rounded-lg bg-emerald-500 py-2 text-sm text-white hover:bg-emerald-600"
             >

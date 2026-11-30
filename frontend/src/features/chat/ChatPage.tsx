@@ -17,8 +17,14 @@ import EmotionPanel, { EmotionContent } from './EmotionPanel'
 import MessageList from './MessageList'
 import SessionSidebar from './SessionSidebar'
 import SettingsModal from '../settings/SettingsModal'
+import WelcomeModal, { shouldShowWelcome } from '../onboarding/WelcomeModal'
 
 const toMessage = (error: unknown): string => (error instanceof Error ? error.message : '操作失败')
+
+// 后端消息是升序分页（第 1 页最旧），所以首屏要直接取最后一页
+const PAGE_SIZE = 50
+
+const draftKey = (id?: string): string => `psy.draft:${id ?? 'new'}`
 
 export default function ChatPage() {
   const { sessionId } = useParams<{ sessionId: string }>()
@@ -38,12 +44,18 @@ export default function ChatPage() {
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [messagePage, setMessagePage] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [showWelcome, setShowWelcome] = useState(shouldShowWelcome)
 
   const abortRef = useRef<(() => void) | null>(null)
   // 记录当前 messages 属于哪个会话：新建会话后紧接着 navigate，避免 effect 把刚插进去的消息又覆盖掉
   const loadedForRef = useRef<string | null>(null)
   // 失败时用来重试上一次的请求
   const lastSentRef = useRef<{ sessionId: string; text: string } | null>(null)
+  // 轮询回调里拿最新的会话 id，避免闭包拿到旧值
+  const currentIdRef = useRef<string | null>(null)
 
   const refreshSessions = useCallback(async (): Promise<void> => {
     try {
@@ -69,12 +81,25 @@ export default function ChatPage() {
     void refreshSessions()
   }, [refreshSessions])
 
+  // 后端消息升序分页：先探一次总条数，再取最后一页，首屏才会是最新消息
+  const fetchLatestPage = useCallback(
+    async (id: string): Promise<{ messages: ChatMessage[]; page: number; hasMore: boolean }> => {
+      const probe = await listMessages(id, 1, PAGE_SIZE)
+      const lastPage = Math.max(1, Math.ceil(probe.total / PAGE_SIZE))
+      const data = lastPage === 1 ? probe : await listMessages(id, lastPage, PAGE_SIZE)
+      return { messages: data.messages, page: lastPage, hasMore: lastPage > 1 }
+    },
+    [],
+  )
+
   // 切换会话时重新拉历史消息；同一会话不重复拉
   useEffect(() => {
+    currentIdRef.current = sessionId ?? null
     if (!sessionId) {
       loadedForRef.current = null
       setMessages([])
       setEmotion(null)
+      setHasMore(false)
       return
     }
     if (loadedForRef.current === sessionId) {
@@ -82,9 +107,12 @@ export default function ChatPage() {
     }
     loadedForRef.current = sessionId
     let alive = true
-    listMessages(sessionId)
+    fetchLatestPage(sessionId)
       .then((data) => {
-        if (alive) setMessages(data.messages)
+        if (!alive) return
+        setMessages(data.messages)
+        setMessagePage(data.page)
+        setHasMore(data.hasMore)
       })
       .catch((err) => {
         if (alive) setError(toMessage(err))
@@ -93,10 +121,72 @@ export default function ChatPage() {
     return () => {
       alive = false
     }
-  }, [sessionId, loadEmotion])
+  }, [sessionId, loadEmotion, fetchLatestPage])
+
+  // 草稿按会话存，切来切去不丢
+  useEffect(() => {
+    setInput(localStorage.getItem(draftKey(sessionId)) ?? '')
+  }, [sessionId])
+
+  const updateInput = (value: string): void => {
+    setInput(value)
+    localStorage.setItem(draftKey(sessionId), value)
+  }
 
   // 离开页面时断开流
   useEffect(() => () => abortRef.current?.(), [])
+
+  // 拉一次消息，用服务端数据替换本地（情绪标签是流结束后才写进 user 消息的）。
+  // 只有服务端条数不少于本地时才替换，避免把刚追加的 AI 气泡冲掉。
+  const refreshMessages = useCallback(
+    async (id: string): Promise<void> => {
+      try {
+        const data = await fetchLatestPage(id)
+        setMessages((prev) => (data.messages.length >= prev.length ? data.messages : prev))
+        setMessagePage(data.page)
+        setHasMore(data.hasMore)
+      } catch {
+        // 静默失败：拉不到就保留本地
+      }
+    },
+    [fetchLatestPage],
+  )
+
+  // 向上翻：取上一页并插到前面
+  const loadMore = useCallback(async (): Promise<void> => {
+    if (!sessionId || loadingMore || messagePage <= 1) return
+    setLoadingMore(true)
+    try {
+      const data = await listMessages(sessionId, messagePage - 1, PAGE_SIZE)
+      setMessages((prev) => [...data.messages, ...prev])
+      const nextPage = messagePage - 1
+      setMessagePage(nextPage)
+      setHasMore(nextPage > 1)
+    } catch (err) {
+      setError(toMessage(err))
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [sessionId, loadingMore, messagePage])
+
+  // 轮询会话情绪：服务端分析是异步的，早取会拿到旧值
+  const pollEmotion = useCallback(
+    (id: string): void => {
+      let attempt = 0
+      const tick = (): void => {
+        attempt += 1
+        // 用户已经切走会话就不用再刷
+        if (currentIdRef.current !== id) return
+        void loadEmotion(id)
+        void refreshMessages(id)
+        if (attempt < 3) {
+          window.setTimeout(tick, 2000)
+        }
+      }
+      window.setTimeout(tick, 1500)
+    },
+    [loadEmotion, refreshMessages],
+  )
 
   const runStream = useCallback(
     (targetId: string, text: string): void => {
@@ -118,8 +208,9 @@ export default function ChatPage() {
             setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
           }
           void refreshSessions()
-          // 会话情绪分析在服务端异步执行，稍等一下再取
-          window.setTimeout(() => void loadEmotion(targetId), 1500)
+          // 情绪分析在服务端异步跑（两次模型调用），1.5s 常常还没写完，
+          // 所以隔 2s 再取，最多取 3 次，拿到就停
+          pollEmotion(targetId)
         },
         onError: (err) => {
           setStreaming(false)
@@ -131,7 +222,7 @@ export default function ChatPage() {
         },
       })
     },
-    [loadEmotion, refreshSessions],
+    [loadEmotion, pollEmotion, refreshSessions],
   )
 
   const send = async (): Promise<void> => {
@@ -139,6 +230,7 @@ export default function ChatPage() {
     if (!text || streaming) return
 
     setInput('')
+    localStorage.removeItem(draftKey(sessionId))
     setError(null)
 
     let targetId = sessionId
@@ -169,6 +261,24 @@ export default function ChatPage() {
     const last = lastSentRef.current
     if (!last || streaming) return
     runStream(last.sessionId, last.text)
+  }
+
+  // 重新生成：去掉最后一条 AI 回复，用上一条用户消息再请求一次
+  const regenerate = (): void => {
+    if (streaming || !sessionId) return
+    const lastUser = [...messages].reverse().find((item) => item.senderType === 1)
+    if (!lastUser) return
+    setMessages((prev) => {
+      const copy = [...prev]
+      for (let i = copy.length - 1; i >= 0; i -= 1) {
+        if (copy[i].senderType === 2) {
+          copy.splice(i, 1)
+          break
+        }
+      }
+      return copy
+    })
+    runStream(sessionId, lastUser.content)
   }
 
   const startNewChat = (): void => {
@@ -322,8 +432,17 @@ export default function ChatPage() {
           </div>
         )}
 
-        <MessageList messages={messages} draft={draft} streaming={streaming} />
-        <Composer value={input} onChange={setInput} onSubmit={send} disabled={streaming} />
+        <MessageList
+          messages={messages}
+          draft={draft}
+          streaming={streaming}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          canRegenerate={Boolean(sessionId) && messages.some((item) => item.senderType === 1)}
+          onLoadMore={() => void loadMore()}
+          onRegenerate={regenerate}
+        />
+        <Composer value={input} onChange={updateInput} onSubmit={send} disabled={streaming} />
       </main>
 
       <EmotionPanel emotion={emotion} loading={emotionLoading} />
@@ -351,6 +470,8 @@ export default function ChatPage() {
           </div>
         </div>
       )}
+
+      {showWelcome && <WelcomeModal onClose={() => setShowWelcome(false)} />}
 
       <SettingsModal
         open={settingsOpen}
