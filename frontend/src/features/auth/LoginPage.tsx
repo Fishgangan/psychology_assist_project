@@ -14,6 +14,10 @@ export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [nickname, setNickname] = useState('')
+  const [phone, setPhone] = useState('')
+  const [birthday, setBirthday] = useState('')
+  const [gender, setGender] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -30,7 +34,20 @@ export default function LoginPage() {
         if (password !== confirmPassword) {
           throw new Error('两次输入的密码不一致')
         }
-        await register({ username: username.trim(), email: email.trim(), password, confirmPassword })
+        if (phone && !/^1[3-9]\d{9}$/.test(phone)) {
+          throw new Error('手机号格式不对')
+        }
+        // 选填字段不填就不传：后端 @Pattern 对空串会判失败
+        await register({
+          username: username.trim(),
+          email: email.trim(),
+          password,
+          confirmPassword,
+          ...(nickname.trim() ? { nickname: nickname.trim() } : {}),
+          ...(phone ? { phone } : {}),
+          ...(birthday ? { birthday } : {}),
+          ...(gender ? { gender: Number(gender) } : {}),
+        })
         const result = await login(username.trim(), password)
         setAuth(result.token, result.userInfo)
         navigate('/chat', { replace: true })
@@ -46,7 +63,7 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-50 to-sky-50 px-4">
       <div className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-xl shadow-emerald-100/60">
         <h1 className="text-xl font-semibold text-slate-800">心屿</h1>
-        <p className="mt-1 text-sm text-slate-500">一个可以慢慢说的地方</p>
+        <p className="mt-1 text-sm text-slate-500">小鱼鱼在等你，慢慢说就好</p>
 
         <form className="mt-6 space-y-4" onSubmit={submit}>
           <label className="block text-sm text-slate-600">
@@ -71,6 +88,54 @@ export default function LoginPage() {
                 required
               />
             </label>
+          )}
+
+          {mode === 'register' && (
+            <>
+              <label className="block text-sm text-slate-600">
+                昵称（选填）                <input
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 outline-none focus:border-emerald-400"
+                  value={nickname}
+                  maxLength={50}
+                  onChange={(event) => setNickname(event.target.value)}
+                  placeholder="只用于显示，不会告诉 AI"
+                />
+              </label>
+
+              <label className="block text-sm text-slate-600">
+                手机号（选填）
+                <input
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 outline-none focus:border-emerald-400"
+                  value={phone}
+                  maxLength={11}
+                  onChange={(event) => setPhone(event.target.value.replace(/\D/g, ''))}
+                  placeholder="11 位手机号"
+                />
+              </label>
+
+              <label className="block text-sm text-slate-600">
+                生日（选填）
+                <input
+                  type="date"
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 outline-none focus:border-emerald-400"
+                  value={birthday}
+                  onChange={(event) => setBirthday(event.target.value)}
+                />
+              </label>
+
+              <label className="block text-sm text-slate-600">
+                性别（选填）
+                <select
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 outline-none focus:border-emerald-400"
+                  value={gender}
+                  onChange={(event) => setGender(event.target.value)}
+                >
+                  <option value="">不填</option>
+                  <option value="1">男</option>
+                  <option value="2">女</option>
+                </select>
+              </label>
+            </>
           )}
 
           <label className="block text-sm text-slate-600">

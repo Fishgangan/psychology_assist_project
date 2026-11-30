@@ -9,7 +9,18 @@ export interface UserInfo {
   username: string
   nickname?: string
   avatar?: string
+  email?: string
+  status?: number
   userType?: number
+}
+
+// /api/user/current、/api/user/update 返回的完整资料
+export interface UserDetail extends UserInfo {
+  phone?: string
+  gender?: number
+  birthday?: string
+  createdAt?: string
+  updatedAt?: string
 }
 
 export interface LoginResult {

@@ -7,18 +7,22 @@ import com.driedfish.project_psychology_health_assist.common.DTO.command.UserUpd
 import com.driedfish.project_psychology_health_assist.common.DTO.response.UserDetailDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.UserLoginResponseDTO;
 import com.driedfish.project_psychology_health_assist.common.Result;
+import com.driedfish.project_psychology_health_assist.service.FileStorageService;
 import com.driedfish.project_psychology_health_assist.service.UserService;
 import com.driedfish.project_psychology_health_assist.util.JwtTokenUtil;
 import com.driedfish.project_psychology_health_assist.util.SecurityUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("api/user")
 @RequiredArgsConstructor
 public class UserController {
     private final UserService userService;
+    private final FileStorageService fileStorageService;
     private final JwtTokenUtil jwtTokenUtil;
     //用户登录
     @PostMapping("/login")
@@ -56,6 +60,12 @@ public class UserController {
         userService.updatePassword(userId,dto);
         return Result.success("密码更新成功");
     }
+    //上传头像：返回可访问的相对路径，再由 /update 写进用户资料
+    @PostMapping(value = "/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<String> uploadAvatar(@RequestParam("file") MultipartFile file) {
+        return Result.success(fileStorageService.saveAvatar(file));
+    }
+
     //用户登出
     @PostMapping("/logout")
     public Result<String> logout() {

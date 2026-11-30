@@ -8,6 +8,7 @@ interface AuthState {
   token: string | null
   user: UserInfo | null
   setAuth: (token: string, user: UserInfo) => void
+  setUser: (user: UserInfo) => void
   clear: () => void
 }
 
@@ -19,6 +20,10 @@ export const useAuthStore = create<AuthState>((set) => ({
     tokenStorage.set(token)
     localStorage.setItem(USER_KEY, JSON.stringify(user))
     set({ token, user })
+  },
+  setUser: (user) => {
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    set({ user })
   },
   clear: () => {
     tokenStorage.clear()

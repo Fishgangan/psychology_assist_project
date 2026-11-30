@@ -13,6 +13,9 @@ export interface RegisterPayload {
   password: string
   confirmPassword: string
   nickname?: string
+  phone?: string
+  birthday?: string
+  gender?: number
 }
 
 export const register = (payload: RegisterPayload): Promise<UserInfo> =>

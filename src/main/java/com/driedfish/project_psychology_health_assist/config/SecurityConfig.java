@@ -28,11 +28,14 @@ public class SecurityConfig {
         "/",
         "/api/user/login",
         "/api/user/add",
+        // 头像等静态资源：<img> 带不了 Authorization 头，必须放行
+        "/uploads/**",
         "/error"
         };
     public static Boolean isPublicPath(String requestURI){
         for(String path : PUBLIC_PATHS){
-            if(antPathMatcher.match(requestURI, path)){
+            // 参数顺序：pattern 在前、实际路径在后；反了的话 "/uploads/**" 这种通配符永远匹配不上
+            if(antPathMatcher.match(path, requestURI)){
                 return true;
             }
         }

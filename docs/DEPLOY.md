@@ -1,0 +1,222 @@
+# 部署与运维手册
+
+> 记录跑起来需要知道的一切：本地怎么起、Redis 怎么配、坏了怎么救。
+> 本地开发看第 1 节，服务器相关看第 2 节，出问题查第 4 节。
+
+---
+
+## 1. 本地运行
+
+### 1.1 后端
+
+```powershell
+# 需要环境变量：MYSQL_PASSWORD / DASHSCOPE_API_KEY / SILICONFLOW_API_KEY / JWT_SECRET_KEY
+mvn -o spring-boot:run
+```
+
+IDEA 里跑也行，但 **Environment variables 必须包含上面四个**——改 AB 测试参数时容易误删，
+表现是启动直接报 `Could not resolve placeholder` 或 RAG 相关异常。
+
+### 1.2 前端
+
+```powershell
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+```
+
+开发期 `/api` 走 vite 代理到 `localhost:8080`，同源，不用配 CORS。
+
+---
+
+## 2. Redis（腾讯云轻量服务器，49.232.209.73）
+
+### 2.1 容器启动参数（重要）
+
+```bash
+sudo docker run -d --name redis-stack \
+  -p 6379:6379 \
+  -v redis-data:/data \
+  -e REDIS_ARGS="--appendonly yes --requirepass 你的强密码" \
+  redis/redis-stack:latest
+```
+
+三个关键点，缺一个就埋坑：
+
+| 参数 | 作用 | 缺了会怎样 |
+|---|---|---|
+| `-v redis-data:/data` | 数据落到宿主机卷 | `docker rm` 重建容器即丢数据 |
+| `-e REDIS_ARGS="--appendonly yes"` | 启动即开 AOF | 只开 RDB，变更数没到阈值就丢；`CONFIG REWRITE` 会报 "running without a config file" |
+| `-p 6379:6379` | 端口映射 | 后端连不上 |
+| `--requirepass` | 密码 | 公网裸奔，任何人可读写你的记忆和对话缓存 |
+
+> 没映射 8001（RedisInsight）——应用用不到，少暴露一个公网入口。
+
+### 2.1.1 密码配置在两边
+
+服务器（容器启动参数）+ 本地（环境变量），缺一边就连不上：
+
+```powershell
+setx REDIS_PASSWORD "你的密码"      # 之后重开终端 / 重启 IDEA
+```
+
+`application.yml` 里已经接好：
+
+```yaml
+spring:
+  data:
+    redis:
+      password: ${REDIS_PASSWORD:}
+```
+
+`RagConfig` 的 `JedisPooled` 也会读这个值（空串 = 无密码连接）。
+
+### 2.2 持久化验证
+
+```bash
+# AOF 状态（应是 yes / everysec）
+sudo docker exec -it redis-stack redis-cli CONFIG GET appendonly
+sudo docker exec -it redis-stack redis-cli CONFIG GET appendfsync
+
+# 卷挂载（应有一条 .../_data -> /data）
+sudo docker inspect redis-stack --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'
+
+# 真正的落盘测试
+sudo docker exec -it redis-stack redis-cli SET test:key hello
+sudo docker restart redis-stack
+sudo docker exec -it redis-stack redis-cli GET test:key     # 回 hello 就对了
+sudo docker exec -it redis-stack redis-cli DEL test:key
+```
+
+> 重启后立刻 `GET` 可能返回 `LOADING Redis is loading the dataset in memory`——
+> **这是加载中的正常状态，不是错误**，等几秒再读即可。
+
+### 2.3 索引
+
+索引现在由应用启动时自动创建（`RagIndexInitializer`），正常不用手动干预。
+
+手动重建（比如换了维度、改了 schema）：
+
+```bash
+sudo docker exec -it redis-stack redis-cli FT.DROPINDEX spring-ai-index DD
+```
+
+之后重启应用，会看到：
+
+```
+向量索引已创建：spring-ai-index（维度 1024，前缀 embedding:）
+RAG 数据加载完成：入库 133 块
+```
+
+### 2.4 什么会丢、什么不会
+
+| 数据 | 存哪 | 丢了会怎样 |
+|---|---|---|
+| 用户 / 会话 / 消息 / 情绪 | MySQL | 不受影响 |
+| 向量索引 + embedding | Redis | 重启应用自动重建 + 重灌 |
+| `chat_memory:*` / `chat_summary:*` | Redis | 短期记忆变短，摘要会重新压缩 |
+| JWT 黑名单 | Redis | ⚠️ 已登出的旧 token 复活（唯一有安全影响的） |
+
+结论：**Redis 是可再生的加速层，MySQL 才是真相。**
+
+---
+
+## 3. Docker 部署（服务器）
+
+四个容器：`web`（nginx + 前端 dist）→ `backend`（jar）→ `mysql` / `redis`。
+
+### 3.1 代码上服务器
+
+```bash
+cd /root
+git clone https://github.com/Fishgangan/psychology_assist_project.git psy
+cd psy
+```
+
+> 用 git 的好处：以后更新只要 `git pull`，不用反复 scp。
+
+### 3.2 配置密钥
+
+```bash
+cd /root/psy/deploy
+cp .env.example .env
+vi .env      # 填 MYSQL_PASSWORD / REDIS_PASSWORD / 两个 API key / JWT_SECRET_KEY
+chmod 600 .env
+```
+
+`.env` 已在 `.gitignore` 之外（`deploy/.env` 要自己确认不提交）。
+
+### 3.3 迁移数据库（本地 → 服务器）
+
+**本地导出**：
+
+```powershell
+mysqldump -u root -p --databases mental_health_assist --single-transaction --set-gtid-purged=OFF > dump.sql
+scp dump.sql root@49.232.209.73:/root/
+```
+
+**服务器导入**（只起 mysql，先灌数据再起后端）：
+
+```bash
+cd /root/psy
+docker compose -f deploy/docker-compose.yml up -d mysql
+sleep 20
+docker cp /root/dump.sql psy-mysql:/tmp/dump.sql
+docker exec -it psy-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" < /tmp/dump.sql'
+docker exec -it psy-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "use mental_health_assist; show tables;"'
+```
+
+### 3.4 启动全部
+
+```bash
+cd /root/psy
+# 旧的 redis-stack 容器要先停，compose 要接管它
+sudo docker stop redis-stack && sudo docker rm redis-stack
+
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml ps
+```
+
+首次构建会拉 maven/npm/node 镜像并编译，**5~15 分钟**（已配阿里云 maven 镜像）。
+
+### 3.5 验证
+
+```bash
+curl -I http://localhost/                 # 200，text/html
+curl -I http://localhost/api/user/login   # 405/400 都行，说明反代通了
+docker logs psy-backend --tail 50         # 找「向量索引已创建」「RAG 数据加载完成」
+```
+
+浏览器打开 `http://49.232.209.73`，注册 → 聊天。
+
+### 3.6 更新版本
+
+```bash
+cd /root/psy && git pull
+docker compose -f deploy/docker-compose.yml up -d --build backend web
+```
+
+### 3.7 注意
+
+- `uploads` 和 `mysql-data` 都是命名卷，`docker compose down` **不会删**；只有 `down -v` 才删；
+- redis 复用了原来的 `redis-data` 卷，索引和向量都还在；
+- 上线后建议把 compose 里 `6379` / `8001` 的 `ports` 删掉（只让内网访问）；
+- 想上域名 + HTTPS：在前面再加一层 nginx 或 Caddy，`reverse_proxy 127.0.0.1:80` 即可。
+
+---
+
+## 4. 故障速查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 启动报 `Bad arguments for ... DIM` | Spring AI 拿不到 embedding 维度 | 已由 `RagIndexInitializer` 解决；仍出现就看 `FT._LIST` 和 embedding key |
+| `FT._LIST` 空，检索无结果 | 索引丢了 / Redis 重启过 | 重启应用，自动重建索引并重灌 |
+| 重启后立刻读报 `LOADING` | AOF 正在回放 | 等几秒，正常现象 |
+| `CONFIG REWRITE` 报 "running without a config file" | 容器启动没给配置文件 | 用 `REDIS_ARGS` 传参，别靠运行时改 |
+| 前端 `Failed to fetch` | dev server 没起 / 后端没起 | 先看 5173 和 8080 是否监听 |
+| RAG 无资料注入 | 索引空 / 检索异常被降级 | 看日志有没有 `rerank 完成`；没有就是检索没走 |
+| 报 `NOAUTH Authentication required` | 服务器开了密码但本地没配 | 设 `REDIS_PASSWORD` 环境变量后重启应用 |
+
+---
+
+_最后更新：2026-11-30_

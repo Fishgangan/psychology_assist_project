@@ -1,0 +1,76 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: psy-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: mental_health_assist
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis/redis-stack:latest
+    container_name: redis-stack
+    restart: unless-stopped
+    environment:
+      REDIS_ARGS: "--appendonly yes --requirepass ${REDIS_PASSWORD}"
+    volumes:
+      # 复用已有的卷，之前灌的索引和向量都还在
+      - redis-data:/data
+    ports:
+      - "6379:6379"   # 本机开发要连，保留；上线后可删
+      - "8001:8001"   # RedisInsight 可视界面，不需要可删
+
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: psy-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: mental_health_assist
+      MYSQL_USERNAME: root
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      UPLOAD_DIR: /app/uploads
+      TZ: Asia/Shanghai
+    volumes:
+      # 头像不能丢，必须挂出来
+      - uploads:/app/uploads
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: psy-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  mysql-data:
+  uploads:
+  redis-data:
+    # 复用现有卷名，避免数据“看起来丢了”
+    external: true
+    name: redis-data

@@ -18,6 +18,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Date;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
@@ -41,6 +42,9 @@ public class JwtTokenUtil {
                     .withClaim("roleType",roleType)
                     .withExpiresAt(expiration)
                     .withIssuedAt(new Date())
+                    // 同一秒内登录两次会生成相同 token（iat 只到秒），加上随机 jti 保证每次唯一，
+                    // 否则"退出后立刻重新登录"会拿到已被拉黑的 token
+                    .withJWTId(UUID.randomUUID().toString())
                     .withIssuer(ISSUER)
                     .sign(algorithm);
             return token;}

@@ -22,6 +22,17 @@ export class ApiError extends Error {
   }
 }
 
+// 后端用 200 + code 表示认证失败，这些码出现时应当直接回登录页，而不是当业务错误弹红字
+const AUTH_ERROR_CODES = new Set(['A0230', 'A0231', 'A0232', 'A0233', 'A0234', 'A0300', 'A0301'])
+
+const redirectToLogin = (): void => {
+  tokenStorage.clear()
+  localStorage.removeItem('psy.user')
+  if (window.location.pathname !== '/login') {
+    window.location.href = '/login'
+  }
+}
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Content-Type', 'application/json')
@@ -33,8 +44,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const response = await fetch(`${API_BASE}${path}`, { ...init, headers })
 
   if (response.status === 401) {
-    tokenStorage.clear()
-    window.location.href = '/login'
+    redirectToLogin()
     throw new ApiError('401', '登录已过期，请重新登录')
   }
 
@@ -43,6 +53,12 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     body = (await response.json()) as ApiResult<T>
   } catch {
     throw new ApiError(String(response.status), `服务异常（${response.status}）`)
+  }
+
+  // token 过期/被拉黑/被禁用：清掉本地状态并回登录页
+  if (AUTH_ERROR_CODES.has(body.code)) {
+    redirectToLogin()
+    throw new ApiError(body.code, '登录状态已失效，请重新登录')
   }
 
   if (body.code !== '200') {

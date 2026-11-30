@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, Link } from 'react-router-dom'
 import {
   deleteSession,
   getSessionEmotion,
@@ -9,12 +9,14 @@ import {
   startSession,
 } from '../../api/sessions'
 import { streamChat } from '../../api/sse'
+import { getCurrentUser, logout } from '../../api/user'
 import { useAuthStore } from '../../stores/auth'
 import type { ChatMessage, SessionEmotion, SessionItem } from '../../types/api'
 import Composer from './Composer'
 import EmotionPanel from './EmotionPanel'
 import MessageList from './MessageList'
 import SessionSidebar from './SessionSidebar'
+import SettingsModal from '../settings/SettingsModal'
 
 const toMessage = (error: unknown): string => (error instanceof Error ? error.message : '操作失败')
 
@@ -22,7 +24,9 @@ export default function ChatPage() {
   const { sessionId } = useParams<{ sessionId: string }>()
   const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
+  const setUser = useAuthStore((state) => state.setUser)
   const clearAuth = useAuthStore((state) => state.clear)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -222,9 +226,26 @@ export default function ChatPage() {
             <button
               type="button"
               className="rounded-lg border border-slate-200 px-3 py-1 hover:border-slate-300"
+              onClick={() => setSettingsOpen(true)}
+            >
+              设置
+            </button>
+            {user?.userType === 2 && (
+              <Link to="/admin" className="rounded-lg border border-slate-200 px-3 py-1 hover:border-slate-300">
+                管理
+              </Link>
+            )}
+            <button
+              type="button"
+              className="rounded-lg border border-slate-200 px-3 py-1 hover:border-slate-300"
               onClick={() => {
-                clearAuth()
-                navigate('/login', { replace: true })
+                // 先通知后端把 token 拉黑，再清本地；接口失败也要退出
+                logout()
+                  .catch(() => undefined)
+                  .finally(() => {
+                    clearAuth()
+                    navigate('/login', { replace: true })
+                  })
               }}
             >
               退出
@@ -261,6 +282,17 @@ export default function ChatPage() {
       </main>
 
       <EmotionPanel emotion={emotion} loading={emotionLoading} />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onUpdated={() => {
+          // 改完昵称立刻刷新右上角显示
+          getCurrentUser()
+            .then((detail) => setUser(detail))
+            .catch(() => undefined)
+        }}
+      />
     </div>
   )
 }
