@@ -158,6 +158,7 @@ ConsultationMessageService  ──→  Mapper / 独立，不反向依赖上层
 | `GET` | `/api/user/current` | 获取当前用户信息 |
 | `POST` | `/api/user/update` | 更新当前用户资料（局部更新） |
 | `POST` | `/api/user/updatePassword` | 更新密码（旧 token 失效） |
+| `POST` | `/api/user/avatar` | 上传头像（multipart，≤2MB，jpg/png/webp），返回 `/uploads/avatar/xxx` |
 | `POST` | `/api/user/logout` | 登出并写入 Redis 黑名单 |
 
 ### 4.2 心理对话
@@ -180,13 +181,13 @@ ConsultationMessageService  ──→  Mapper / 独立，不反向依赖上层
 | `GET` | `/api/admin/users/{id}` | 用户详情 |
 | `PUT` | `/api/admin/users/{id}/status` | 启用（1）/ 禁用（0）；service 层再校验管理员 |
 | `POST` | `/api/admin/users/{id}/reset-password` | 重置密码，随机明文仅返回一次；service 层再校验管理员 |
-| `GET` | `/api/admin/sessions` | 全部会话分页，可按 `userId`、`riskLevel` 过滤 |
+| `GET` | `/api/admin/sessions` | 全部会话分页，可按 `userId`、`riskLevel` 过滤（`-1` 表示"未分析"） |
 | `GET` | `/api/admin/sessions/{id}` | 会话详情 + 消息分页 |
 | `GET` | `/api/admin/stats/overview` | 用户 / 会话 / 消息 / AI 消息数 |
 | `GET` | `/api/admin/stats/risk` | 风险看板：各风险等级的会话数（SQL 聚合，不暴露情绪标签） |
 
 > 分页参数统一默认 `pageNum=1`、`pageSize=10`，上限 100（service 层收敛）。
-> 暂未实现：头像上传、注销账号、数据导出。
+> 暂未实现：注销账号、数据导出（头像上传已实现，见 §4.1）。
 
 ### 4.4 权限拦截边界
 
@@ -632,18 +633,24 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
   · 原因：A/B 实测中问答语料对口语问题过于敏感，会把权威小节挤出 top1（用例 13 第 2 题）
   · 分工：`RerankService` 管「组内排序」，`selectByPriority` 管「组间权重」
 
-**3c 多路召回（向量 + BM25）**
+**3c 引用溯源（⏳ 下一步，P-M7）**
+- 检索结果带 `title` / `source` / `score`，回答里用 `[1][2]` 标注，前端气泡下方列出出处
+- 目的：让"这句是从哪来的"可验证，也是心理类产品的可信度底线
+
+**3d 多路召回（向量 + 关键词，⏳ P-M8）**
 - 向量：现有 `similaritySearch`
-- 关键词：Redis Stack `FT.SEARCH`，两路结果用 RRF 融合
+- 关键词：Redis Stack `FT.SEARCH`，两路结果用 RRF（`1/(k+rank)`，k=60）融合
+- **前置问题**：RediSearch 没有中文分词，中文整句会被当成一个 token
+  · 方案 A（推荐）：入库时额外写 `content_tokens`（单字 + 二元组，空格分隔），检索时同样处理 query
+  · 方案 B：换 Elasticsearch + IK（多一个中间件，2C4G 吃紧）
 - 验收：专有名词类问题（如"认知行为疗法"）召回明显变好
+- 代价：需要删索引重建并重灌全部语料
 
-**3d Rerank**
-- SiliconFlow `bge-reranker` 对融合后的候选重排，取 topN
-- 验收：注入的 top3 人工抽查相关性明显提升
+**3e Rerank（✅ 已完成）**
+- SiliconFlow `bge-reranker-v2-m3` 对候选重排，候选全排序后交给来源优先级分组
 
-**3e 引用溯源**
-- 检索结果带上 `doc_id` / `title` / `score`，随回复返回或落日志
-- 为阶段 4 的"分层拼装"提供结构化输入
+**3f 检索结果结构化**
+- 已通过 `source` / `title` / `section` 元数据返回，供引用溯源与阶段 4 分层拼装使用
 
 **注意**：
 - 3b–3d 都会增加首字延迟，必须跑在 `boundedElastic` 上，并设超时与降级（检索失败 → 不注入，对话照常）
@@ -669,9 +676,11 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 ### 阶段 7：隐私与合规（参考 README 规划）
 - 敏感信息脱敏、数据生命周期管理、访问审计、用户数据删除
 
-### 建议插入：危机干预闭环（与阶段 1/2 并列）
-- 高风险（riskLevel=2）→ 切换危机干预话术 + 提供求助热线（如全国心理援助热线 12356）
-- 建 `crisis_event` 表记录高危事件（审计 + 画像素材）
+### 已决策不做：危机事件落库与实时告警
+- **不做 `crisis_event` 表、不做管理员实时告警**（理由见 §10.4 隐私边界）：
+  没有受训人员与转介流程，后台盯着用户会摧毁"敢说真话"的前提
+- 风险判定的用途限定在当轮对话（危机话术 / 同伴建议）与会话级语气参考
+- 数据已全部落库，需要时做**离线聚合分析**即可，不为此新建表
 
 ---
 
@@ -681,10 +690,10 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 1. `riskLevel` 语义固定：`0` 情绪稳定 / `1` 需要关注 / `2` 需要心理疏导。
 2. **风险由模型判定，情绪标签兜底**；文本关键词词表已删除（分不清“跳楼机”“新闻转述”与真实求助）。
 3. **风险主体决定话术**：`self` 走危机干预、`other` 走同伴求助、`quote`/`none` 不追加指令。
-3. `riskLevel` 与 `riskDescription` **必须同源生成**（单一事实来源，实现为 `RiskLevel` 枚举）。
-4. 情绪分析数据源用 **MySQL 的 message 表**（稳定，不被压缩），不依赖 Redis 记忆。
-5. 会话情绪 JSON 沿用原作者 11 字段格式，字段名不可随意改。
-6. 情绪只从**用户消息**提取，AI 回复不参与。
+4. `riskLevel` 与 `riskDescription` **必须同源生成**（单一事实来源，实现为 `RiskLevel` 枚举）。
+5. 情绪分析数据源用 **MySQL 的 message 表**（稳定，不被压缩），不依赖 Redis 记忆。
+6. 会话情绪 JSON 沿用原作者 11 字段格式，字段名不可随意改。
+7. 情绪只从**用户消息**提取，AI 回复不参与。
 
 ### 10.2 技术规范
 1. 依赖注入用**构造器注入 + final 字段**，`@Qualifier` 放构造器参数上。
@@ -704,6 +713,11 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
     这样新增入口、内部调用、或有人绕过 controller 直接调 service 时，仍然拦得住。
 13. **数据不自己编**：写校验、默认值、长度上限之前，先查现状——建表语句、实体字段、已有 DTO 的 `@Size`。
     例：`session_title` 是 `varchar(200)`，创建与重命名都必须是 200，不能随手写 50。
+14. **API 不做版本号（`/api/v1`），但留好退路**：
+    · 现在只有自家前端一个消费者，前后端同仓同步发布，版本号只会增加改路径的成本；
+    · 一旦出现外部调用方或移动端分离发布，再引入——届时 Controller 的 `@RequestMapping` 抽成常量、
+      前端 `API_BASE` 加统一前缀，改两处即可；
+    · **破坏性变更必须有替代期**：字段改名时新旧字段并存一个版本，不要直接删。
 
 ### 10.3 记忆层约定（M3 定稿）
 

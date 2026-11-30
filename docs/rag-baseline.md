@@ -251,12 +251,17 @@ logging:
 4. **唯一失败**：第 10 题「室友独处」，三种模式都召不回 `adolescent-mental-health.md`，属于语料用词缺失，需要 document expansion。
 
 **坑（已修）**：`RedisVectorStore`（1.0.3）检索只返回 `distance` / `vector_score`，
-入库时的 `source/title/section` 全部丢失。来源判断改用 id 前缀（`psychology_data.txt#9`）。
+入库时的 `source/title/section` 全部丢失。修法是装配时声明 `metadataFields(source/title/section)`
+并重建索引；`isQaCorpus` 仍保留 id 前缀兜底，防止旧数据没有 metadata 时判断失效。
 
-### 用例 15~17 · 待补充
+### 用例 15 · 已补：青少年文档补第三人称表达 ✅
 
-- 青少年文档补「同学/室友/朋友」等第三人称表达后，第 10 题能否命中
-- 多路召回（BM25 + 向量 + RRF）上线后的对比
+给 `adolescent-mental-health.md` 增加「同学 / 室友 / 朋友」等第三人称小节后，
+第 10 题（室友独处）已能召回，三种查询模式均命中。
+
+### 用例 16~17 · 待补充
+
+- 多路召回（向量 + 关键词 + RRF）上线后的对比
 - 压缩触发后（30 条消息）长会话的 token 曲线
 
 ## 观察与风险

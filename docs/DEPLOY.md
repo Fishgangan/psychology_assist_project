@@ -252,7 +252,111 @@ docker compose -f deploy/docker-compose.yml up -d --build backend web
 
 ---
 
-## 4. 故障速查
+## 4. 一台服务器跑多个项目
+
+2 核 4G 的余量大概是：MySQL 450MB + Redis 150MB + 后端 700MB + nginx 20MB ≈ 1.3G，
+再跑一两个轻量项目没问题；第二个 Spring Boot 就要给 JVM 限 `-Xmx512m`。
+
+### 4.1 端口规划
+
+```
+80   第一个项目（本项目，compose 里 ports: "80:80"）
+8081 第二个项目
+8082 第三个项目
+...
+6379/3306/8001 中间件，只给本机或内网
+```
+
+新项目 compose 里写 `ports: "8081:80"` 即可，互不干扰。
+
+### 4.2 都用 80：交给 Caddy 按域名分发
+
+1. 本项目 compose 改成只监听本机回环：
+
+```yaml
+ports:
+  - "127.0.0.1:8080:80"
+```
+
+2. 宿主机装 Caddy，`/etc/caddy/Caddyfile`：
+
+```
+psy.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+blog.example.com {
+    reverse_proxy 127.0.0.1:8081
+}
+```
+
+3. `sudo systemctl reload caddy`。Caddy 自动申请/续期 HTTPS 证书。
+
+> SPA 若要按**路径**分发（`/psy/`），得改前端 `vite.config.ts` 的 `base: '/psy/'`，
+> 否则静态资源 404。**能按域名就别按路径。**
+
+### 4.3 中间件共用
+
+| 资源 | 做法 |
+|---|---|
+| MySQL | 一个实例，每个项目建自己的库（`mental_health_assist`、`blog`…） |
+| Redis | 一个实例，用 key 前缀区分（本项目已用 `chat_memory:`、`jwt:blacklist:`、`rag_intent:`） |
+| Nginx/Caddy | 统一入口，按域名反代 |
+
+---
+
+## 5. 数据备份与恢复
+
+**唯一真相在 MySQL**（Redis 是缓存、向量可重灌、头像在卷里），所以重点是 MySQL + uploads。
+
+### 5.1 手动备份
+
+```bash
+cd ~/psy
+mkdir -p backups
+
+# 数据库（--single-transaction 不锁表，utf8mb4 保中文）
+sudo docker exec psy-mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" \
+  --default-character-set=utf8mb4 --single-transaction --databases mental_health_assist' \
+  > backups/db-$(date +%F).sql
+
+# 头像目录（容器内 → 宿主机）
+sudo docker cp psy-backend:/app/uploads backups/uploads-$(date +%F) 2>/dev/null || true
+```
+
+### 5.2 定期备份（crontab）
+
+```bash
+crontab -e
+```
+
+```cron
+# 每天 3:20 备份数据库，保留 7 天
+20 3 * * * cd /home/ubuntu/psy && sudo docker exec psy-mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 --single-transaction --databases mental_health_assist' > backups/db-$(date +\%F).sql && find backups -name 'db-*.sql' -mtime +7 -delete
+```
+
+> `crontab` 里 `%` 必须转义成 `\%`，否则被当成换行。
+
+### 5.3 恢复
+
+```bash
+# 先停后端，避免一边写一边恢复
+sudo docker compose -f deploy/docker-compose.yml stop backend
+
+sudo docker cp backups/db-2026-12-01.sql psy-mysql:/tmp/restore.sql
+sudo docker exec -i psy-mysql sh -c 'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS mental_health_assist;"'
+sudo docker exec -i psy-mysql sh -c 'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" < /tmp/restore.sql'
+
+sudo docker compose -f deploy/docker-compose.yml start backend
+```
+
+### 5.4 要验证，不要假设
+
+备份没恢复过 = 没有备份。**每次改表结构前**，至少手动跑一次 5.1 + 5.3，
+确认能恢复再动 DDL。
+
+---
+
+## 6. 故障速查
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
