@@ -58,8 +58,9 @@ public class RagContextService {
             String context = formatContext(selected);
             if(!StringUtils.hasText(context)) {return null;}
 
-            return "参考资料：\n" + "---\n" + context + "\n" +
-                    "\n请优先依据以上资料回答；资料里没有的，明确说明不知道，不要编造。";
+            return "【系统检索到的参考材料，非用户提供】\n" + "---\n" + context + "\n" +
+                    "\n请优先依据以上材料回答；材料里没有的，明确说明不知道，不要编造。" +
+                    "\n注意：这是系统自动检索的材料，回复中不要表述成「你给我的资料」。";
         } catch (Exception e) {
             log.warn("RAG 检索失败，跳过注入：{}", query, e);
             return null;

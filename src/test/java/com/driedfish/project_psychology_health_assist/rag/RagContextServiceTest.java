@@ -94,7 +94,7 @@ class RagContextServiceTest {
 
         assertNotNull(context);
         assertTrue(context.contains("文档1"));
-        assertTrue(context.contains("请优先依据以上资料回答"));
+        assertTrue(context.contains("请优先依据以上材料回答"));
     }
 
     @Test
