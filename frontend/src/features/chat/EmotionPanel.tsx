@@ -12,11 +12,12 @@ const RISK_STYLE: Record<number, { label: string; className: string }> = {
   2: { label: '需要支持', className: 'bg-rose-50 text-rose-700' },
 }
 
-export default function EmotionPanel({ emotion, loading }: Props) {
+// 内容单独抽出来：桌面侧栏和手机弹层共用一份，避免两处各写一遍
+export function EmotionContent({ emotion, loading }: Props) {
   const analysis = emotion?.analysis ?? null
 
   return (
-    <aside className="hidden w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white px-4 py-4 lg:block">
+    <div>
       <h3 className="text-sm font-medium text-slate-700">这段对话的状态</h3>
       <p className="mt-1 text-xs text-slate-400">帮你看见自己在哪些地方起起伏伏</p>
 
@@ -87,6 +88,15 @@ export default function EmotionPanel({ emotion, loading }: Props) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// 桌面端右侧固定栏；手机上用 ChatPage 里的弹层展示 EmotionContent
+export default function EmotionPanel({ emotion, loading }: Props) {
+  return (
+    <aside className="hidden w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white px-4 py-4 lg:block">
+      <EmotionContent emotion={emotion} loading={loading} />
     </aside>
   )
 }

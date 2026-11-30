@@ -9,9 +9,19 @@ interface Props {
   onSelect: (id: string) => void
   onDelete: (id: string) => void
   onRename: (id: string, title: string) => void
+  // 桌面是固定栏（flex），手机是抽屉里的一份（flex + 固定宽度）
+  className?: string
 }
 
-export default function SessionSidebar({ sessions, activeId, onNew, onSelect, onDelete, onRename }: Props) {
+export default function SessionSidebar({
+  sessions,
+  activeId,
+  onNew,
+  onSelect,
+  onDelete,
+  onRename,
+  className = 'flex',
+}: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
 
@@ -30,7 +40,7 @@ export default function SessionSidebar({ sessions, activeId, onNew, onSelect, on
   }
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
+    <aside className={`w-64 shrink-0 flex-col border-r border-slate-200 bg-white ${className}`}>
       <div className="border-b border-slate-100 px-4 py-4">
         <div className="text-base font-semibold text-slate-800">心屿</div>
         <p className="mt-0.5 text-xs text-slate-400">小鱼鱼 · 心理支持助手</p>

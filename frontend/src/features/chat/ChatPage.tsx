@@ -13,7 +13,7 @@ import { getCurrentUser, logout } from '../../api/user'
 import { useAuthStore } from '../../stores/auth'
 import type { ChatMessage, SessionEmotion, SessionItem } from '../../types/api'
 import Composer from './Composer'
-import EmotionPanel from './EmotionPanel'
+import EmotionPanel, { EmotionContent } from './EmotionPanel'
 import MessageList from './MessageList'
 import SessionSidebar from './SessionSidebar'
 import SettingsModal from '../settings/SettingsModal'
@@ -27,6 +27,8 @@ export default function ChatPage() {
   const setUser = useAuthStore((state) => state.setUser)
   const clearAuth = useAuthStore((state) => state.clear)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [emotionOpen, setEmotionOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -205,6 +207,7 @@ export default function ChatPage() {
   return (
     <div className="flex h-screen bg-slate-50">
       <SessionSidebar
+        className="hidden md:flex"
         sessions={sessions}
         activeId={sessionId ?? null}
         onNew={startNewChat}
@@ -213,16 +216,58 @@ export default function ChatPage() {
         onRename={rename}
       />
 
+      {/* 手机：左侧会话列表改成抽屉 */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 flex bg-slate-900/40 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        >
+          <div className="flex" onClick={(event) => event.stopPropagation()}>
+            <SessionSidebar
+              className="flex h-full w-72"
+              sessions={sessions}
+              activeId={sessionId ?? null}
+              onNew={() => {
+                startNewChat()
+                setSidebarOpen(false)
+              }}
+              onSelect={(id) => {
+                navigate(`/chat/${id}`)
+                setSidebarOpen(false)
+              }}
+              onDelete={removeSession}
+              onRename={rename}
+            />
+          </div>
+        </div>
+      )}
+
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-medium text-slate-700">
-              {sessionId ? sessions.find((item) => item.sessionId === sessionId)?.sessionTitle ?? '对话' : '新的对话'}
-            </h2>
-            <p className="text-xs text-slate-400">你说的每一句都会被认真对待</p>
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-slate-200 px-2 py-1 text-sm md:hidden"
+              onClick={() => setSidebarOpen(true)}
+            >
+              ☰
+            </button>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-medium text-slate-700">
+                {sessionId ? sessions.find((item) => item.sessionId === sessionId)?.sessionTitle ?? '对话' : '新的对话'}
+              </h2>
+              <p className="truncate text-xs text-slate-400">你说的每一句都会被认真对待</p>
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-3 text-sm text-slate-500">
-            <span>{user?.nickname || user?.username}</span>
+          <div className="flex shrink-0 items-center gap-2 text-sm text-slate-500 sm:gap-3">
+            <span className="hidden sm:inline">{user?.nickname || user?.username}</span>
+            <button
+              type="button"
+              className="rounded-lg border border-slate-200 px-3 py-1 hover:border-slate-300 lg:hidden"
+              onClick={() => setEmotionOpen(true)}
+            >
+              情绪
+            </button>
             <button
               type="button"
               className="rounded-lg border border-slate-200 px-3 py-1 hover:border-slate-300"
@@ -282,6 +327,30 @@ export default function ChatPage() {
       </main>
 
       <EmotionPanel emotion={emotion} loading={emotionLoading} />
+
+      {/* 手机/窄屏：情绪栏收进底部弹层 */}
+      {emotionOpen && (
+        <div
+          className="fixed inset-0 z-30 flex items-end bg-slate-900/40 lg:hidden"
+          onClick={() => setEmotionOpen(false)}
+        >
+          <div
+            className="max-h-[70vh] w-full overflow-y-auto rounded-t-2xl bg-white px-4 py-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                className="text-sm text-slate-400 hover:text-slate-600"
+                onClick={() => setEmotionOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <EmotionContent emotion={emotion} loading={emotionLoading} />
+          </div>
+        </div>
+      )}
 
       <SettingsModal
         open={settingsOpen}

@@ -26,7 +26,9 @@ public class GlobalExceptionHandler {
         String msg =  e.getBindingResult().getFieldErrors().stream()
                 .map(FieldError::getDefaultMessage)
                 .collect(Collectors.joining(", "));
-        return Result.error(ResultCode.PARAM_ERROR,msg);
+        // 注意用 (code, msg) 这个重载：另一个 error(ResultCode, data) 会把 msg 放进 data，
+        // 前端读 body.msg 只能看到笼统的"参数格式不正确"
+        return Result.error(ResultCode.PARAM_ERROR.getCode(), msg);
     }
     //json解析异常
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -39,7 +41,7 @@ public class GlobalExceptionHandler {
                 msg=String.format("字段 %s ,您输入值 %s 格式错误",fieldName,value);
             }
         }
-        return Result.error(ResultCode.PARAM_ERROR,msg);
+        return Result.error(ResultCode.PARAM_ERROR.getCode(), msg);
     }
     // 业务异常
     @ExceptionHandler(BusinessException.class)

@@ -190,20 +190,28 @@ chmod 600 .env
 **本地导出**：
 
 ```powershell
-mysqldump -u root -p --databases mental_health_assist --single-transaction --set-gtid-purged=OFF > dump.sql
-scp dump.sql root@49.232.209.73:/root/
+mysqldump -u root -p --default-character-set=utf8mb4 --result-file=dump.sql --databases mental_health_assist --single-transaction --set-gtid-purged=OFF
+scp dump.sql ubuntu@49.232.209.73:/tmp/
 ```
 
-**服务器导入**（只起 mysql，先灌数据再起后端）：
+> 三个坑：
+> 1. **别用 `>` 重定向**——PowerShell 会写成 UTF-16，导入时报 `ASCII '\0'`；
+> 2. 两端都指定 `--default-character-set=utf8mb4`，否则中文会变成 `閲嶈瘯娆℃暟` 这种乱码；
+> 3. 云服务器默认禁止 root 密码登录，`scp` 要用日常账号（`ubuntu@`）。
+
+**服务器导入**（只起 mysql，先灌数据再起后端；账号是 `ubuntu`，代码在家目录）：
 
 ```bash
-cd /root/psy
-docker compose -f deploy/docker-compose.yml up -d mysql
-sleep 20
-docker cp /root/dump.sql psy-mysql:/tmp/dump.sql
-docker exec -it psy-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" < /tmp/dump.sql'
-docker exec -it psy-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "use mental_health_assist; show tables;"'
+cd ~/psy
+sudo docker compose -f deploy/docker-compose.yml up -d mysql
+sleep 25
+
+sudo docker cp /tmp/dump.sql psy-mysql:/tmp/dump.sql
+sudo docker exec -i psy-mysql sh -c 'mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" < /tmp/dump.sql'
+sudo docker exec -it psy-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "use mental_health_assist; show tables;"'
 ```
+
+> 导入失败过的话，先 `DROP DATABASE IF EXISTS mental_health_assist;` 再重来，避免建了一半的表。
 
 ### 3.4 启动全部
 
@@ -255,6 +263,9 @@ docker compose -f deploy/docker-compose.yml up -d --build backend web
 | 前端 `Failed to fetch` | dev server 没起 / 后端没起 | 先看 5173 和 8080 是否监听 |
 | RAG 无资料注入 | 索引空 / 检索异常被降级 | 看日志有没有 `rerank 完成`；没有就是检索没走 |
 | 报 `NOAUTH Authentication required` | 服务器开了密码但本地没配 | 设 `REDIS_PASSWORD` 环境变量后重启应用 |
+| 导入 SQL 报 `ASCII '\0' appeared in the statement` | PowerShell 的 `>` 把输出写成了 UTF-16 | 用 `mysqldump --result-file=dump.sql` 导出，别用 `>` |
+| 导入后中文乱码（如 `閲嶈瘯娆℃暟`） | 导出/导入没有统一 utf8mb4 | 两端都加 `--default-character-set=utf8mb4` |
+| `scp` 报 `Permission denied` | 云服务器默认禁止 root 密码登录 | 用日常账号（`ubuntu@`），或先 `sudo passwd ubuntu` 设密码 |
 
 ---
 
