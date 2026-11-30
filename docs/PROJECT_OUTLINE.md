@@ -204,8 +204,7 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 │   ├── PromptManage.java                # 所有 Prompt 常量（系统提示词 / 单条情绪 / 会话情绪总结）
 │   ├── PsychologicalSupportService.java # 对话编排：startSession / streamPsychologicalChat / deleteSession
 │   ├── RiskAssessor.java                # 风险规则引擎：关键词扫描 + 情绪标签映射
-│   ├── TurnScreenService.java           # 回合前置判定：risk / needKnowledge / searchQuery（失败回落词表）
-│   ├── redisChatMemory.java             # 手搓 Redis ChatMemory（实现 ChatMemory 接口，仅作回滚保留）
+│   ├── TurnScreenService.java           # 回合前置判定：risk / needKnowledge / needContext / searchQuery
 │   └── StructOutPut.java                # 结构化输出 DTO：StreamChatSession / StreamChatSessionItem / StreamChatSessionList / StreamChatMessageList
 ├── annotation/
 │   ├── CheckSessionOwner.java           # 水平越权校验注解
@@ -449,14 +448,14 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
 
 **核心原则：大模型可以"升级"风险，但绝不能"降级"风险。** 关键词命中高危词 → 无论模型怎么说都是 2。
 
-### 7.6 记忆（分层实现，替代 `RedisChatMemory`）
+### 7.6 记忆（分层实现）
 
 - **双 key**：`chat_memory:<convId>`（LIST，7 天，保留最近 N 条）+ `chat_summary:<convId>`（STRING，30 天）。
 - **写入**：`append`（rightPush + trim + expire）；压缩时把新摘要写 MySQL（真源）→ Redis → 裁消息。
 - **读取**：`snapshot` 一次取摘要 + 消息；Redis 摘要为空则回落 MySQL 并回填。
 - **装配**：`ChatContextAssembler` 把快照翻成 messages（system 里拼摘要），历史做头尾截断。
 - **门面**：`ConversationMemoryService.prepare / record / compactIfNeeded / clear`，业务侧只认这四个方法。
-- 旧的 `redisChatMemory` 仅保留作回滚路径，不再参与运行。
+- 旧的 `redisChatMemory` 已删除（回滚窗口已过，新链路验证稳定）。
 
 ---
 
@@ -468,7 +467,7 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
 4. 会话管理：创建、删除、分页列表（**N+1 已修复：`IN + GROUP BY`，固定 2 次查询**）
 5. 消息管理：分页查询、保存；用户资料**局部更新**（避免空值覆盖）
 6. 流式对话：SSE + Flux + boundedElastic；`SignalType.CANCEL` 断连处理；AI 异常转 SSE error
-7. 手搓 `RedisChatMemory`（Spring AI 1.0.3 无原生 Redis 记忆）
+7. 手搓 `RedisChatMemory`（Spring AI 1.0.3 无原生 Redis 记忆）——后由记忆分层取代，**已删除**
 8. 消息级情绪标签（`message.emotion_tag`）
 9. 会话级情绪分析 JSON（`session.last_emotion_analysis`，11 字段）
 10. 风险分级：关键词 + 情绪标签 + 大模型三方融合
@@ -653,7 +652,10 @@ analysis.setRiskDescription(level.getDescription())        # 必须与 riskLevel
    - `append` 不包 MULTI：`rightPushAll` / `trim` / `expire` 三条互不依赖，失败可自愈（多出的消息下次 trim、TTL 下次补）；
    - 压缩**必须先 `saveSummary` 再 `trimTo`**：反了会“消息已删、摘要未写”，那段对话永久丢失；先写摘要最坏只是重复描述；
    - 压缩失败不删消息、不覆盖旧摘要。
-5. **旧 `ChatMemory` 退役但不删**：`redisChatMemory` 保留为回滚路径，新链路验证通过后再移除。它只认 `USER` / `ASSISTANT`，新链路写 `AI` 会解析失败，所以**回滚前先清 `chat_memory:*`**——记忆是缓存，MySQL 才是真相。
+5. **旧 `ChatMemory` 已删除**：曾经手搓过一版实现（`redisChatMemory`）作为回滚路径，新链路稳定后移除。
+   留下的教训有两条：
+   · 官方接口只返回 `List<Message>`、只认 `USER` / `ASSISTANT`，装不下“摘要”这一档，所以必须自定义枚举；
+   · 回滚前必须清 `chat_memory:*`——旧实现解析不了新写的 `AI` 类型，记忆是缓存，MySQL 才是真相。
 6. **两类记忆分层**：情景记忆（说了什么，`chat_memory` + 摘要）与语义记忆（关于用户的稳定事实，`user_memory`）**分开存**。事实不要压进摘要（会被稀释），摘要不要当事实库用（会漂移）。
 
 ### 10.4 协作方式与改动前自查
