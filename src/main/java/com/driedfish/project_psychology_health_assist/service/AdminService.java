@@ -134,9 +134,14 @@ public class AdminService {
             queryWrapper.eq(ConsultationSession::getUserId, userId);
         }
         if (riskLevel != null) {
-            // 风险等级存在 JSON 里，只能用 JSON_EXTRACT 过滤；{0} 是参数占位，不是拼接
-            queryWrapper.apply("JSON_UNQUOTE(JSON_EXTRACT(last_emotion_analysis, '$.riskLevel')) = {0}",
-                    String.valueOf(riskLevel));
+            if (riskLevel < 0) {
+                // -1 表示"还没做过情绪分析"：筛选 JSON 为 NULL 的会话
+                queryWrapper.isNull(ConsultationSession::getLastEmotionAnalysis);
+            } else {
+                // 风险等级存在 JSON 里，只能用 JSON_EXTRACT 过滤；{0} 是参数占位，不是拼接
+                queryWrapper.apply("JSON_UNQUOTE(JSON_EXTRACT(last_emotion_analysis, '$.riskLevel')) = {0}",
+                        String.valueOf(riskLevel));
+            }
         }
         queryWrapper.orderByDesc(ConsultationSession::getStartedAt)
                 .select(ConsultationSession::getId,
