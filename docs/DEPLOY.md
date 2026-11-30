@@ -5,12 +5,52 @@
 
 ---
 
+## 0. 环境变量与可调参数
+
+### 0.1 必填（缺了启动失败）
+
+| 变量 | 用途 |
+|---|---|
+| `MYSQL_PASSWORD` | 数据库密码 |
+| `REDIS_PASSWORD` | Redis 密码（`application.yml` 无默认值） |
+| `DASHSCOPE_API_KEY` | 对话 / 情绪模型 |
+| `SILICONFLOW_API_KEY` | embedding + rerank |
+| `JWT_SECRET_KEY` | token 签名，建议 32 位以上随机串 |
+
+### 0.2 选填（有默认值，容器里由 compose 注入）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `MYSQL_HOST` | `localhost` | compose 里是 `mysql` |
+| `MYSQL_PORT` | `3306` | |
+| `MYSQL_DATABASE` | `mental_health_assist` | |
+| `MYSQL_USERNAME` | `root` | |
+| `REDIS_HOST` | `49.232.209.73` | compose 里是 `redis` |
+| `REDIS_PORT` | `6379` | |
+| `UPLOAD_DIR` | `uploads` | 容器里 `/app/uploads`，需挂卷 |
+
+### 0.3 可调参数（`application.yml`）
+
+| 配置项 | 默认 | 含义 |
+|---|---|---|
+| `memory.window` | 30 | 记忆保留的原始消息条数 |
+| `memory.compact.threshold` / `keep` | 30 / 10 | 满 30 条压缩，压缩后留 10 条 |
+| `rag.recall-top-k` | 10 | 向量召回条数 |
+| `rag.rerank.enabled` | true | 关闭则用向量顺序 |
+| `rag.rerank.model` | `BAAI/bge-reranker-v2-m3` | 重排模型 |
+| `rag.rerank.timeout-ms` | 3000 | 超时降级 |
+| `spring.servlet.multipart.max-file-size` | 3MB | 头像上传上限 |
+
+> 原则：**密钥类没默认值（fail fast），参数类给默认值**——默认值错了顶多慢一点，密钥错了会错得不明不白。
+
+---
+
 ## 1. 本地运行
 
 ### 1.1 后端
 
 ```powershell
-# 需要环境变量：MYSQL_PASSWORD / DASHSCOPE_API_KEY / SILICONFLOW_API_KEY / JWT_SECRET_KEY
+# 需要环境变量：MYSQL_PASSWORD / REDIS_PASSWORD / DASHSCOPE_API_KEY / SILICONFLOW_API_KEY / JWT_SECRET_KEY
 mvn -o spring-boot:run
 ```
 
@@ -30,7 +70,6 @@ npm run dev        # http://localhost:5173
 ---
 
 ## 2. Redis（腾讯云轻量服务器，49.232.209.73）
-
 ### 2.1 容器启动参数（重要）
 
 ```bash

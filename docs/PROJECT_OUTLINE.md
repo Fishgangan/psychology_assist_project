@@ -50,16 +50,18 @@
 | 运行时 | Java 21、Spring Boot 3.4.1 | |
 | AI 编排 | Spring AI 1.0.3、OpenAI-compatible API | **注意：无原生 Redis ChatMemory，需手搓** |
 | Web 层 | Spring MVC、Spring WebFlux、Reactor、SSE | |
-| 安全 | Spring Security、JWT Bearer Token、AOP 权限切面 | |
+| 前端 | React 19、Vite、TypeScript、Tailwind CSS 4、zustand、react-router | 流式用 `@microsoft/fetch-event-source`（POST SSE） |
+| 安全 | Spring Security、JWT Bearer Token、AOP 权限切面 | token 带 `jti`，黑名单按 token 串存 |
 | ORM | MyBatis-Plus | Lambda 条件构造器、分页 |
 | 数据库 | MySQL 8.0（`mental_health_assist`） | 业务数据 |
-| 缓存与状态 | Redis Stack 7.x（云端 `49.232.209.73:6379`） | 记忆、JWT 黑名单、向量库 |
+| 缓存与状态 | Redis Stack 7.x（云端 `49.232.209.73:6379`，**需密码**） | 记忆、JWT 黑名单、向量库 |
+| 检索增强 | Redis VectorStore + rerank（SiliconFlow `BAAI/bge-reranker-v2-m3`） | 召回 10 → 重排 → 优先级 → 后处理 |
 | 工程能力 | Jakarta Validation、Lombok、全局异常治理 | |
 | 大模型 | DashScope（阿里云百炼）OpenAI 兼容接口 | 见下 |
 | 主对话模型 | `qwen4-max` | 暂用免费额度，后续可能切换 |
 | 情绪模型 | `qwen3.8-flash` | 单条情绪标签 + 会话情绪总结 |
 | Embedding | SiliconFlow `BAAI/bge-m3`（1024 维） | RAG 向量化 |
-| 部署 | 腾讯云轻量应用服务器（2核4G，Ubuntu 24.04，Docker） | 公网 IP `49.232.209.73` |
+| 部署 | 腾讯云轻量应用服务器（2核4G，Ubuntu 24.04） | Docker Compose 四容器，见 `docs/DEPLOY.md` |
 
 ---
 
@@ -203,8 +205,8 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 ├── AIService/
 │   ├── PromptManage.java                # 所有 Prompt 常量（系统提示词 / 单条情绪 / 会话情绪总结）
 │   ├── PsychologicalSupportService.java # 对话编排：startSession / streamPsychologicalChat / deleteSession
-│   ├── RiskAssessor.java                # 风险规则引擎：关键词扫描 + 情绪标签映射
-│   ├── TurnScreenService.java           # 回合前置判定：risk / needKnowledge / needContext / searchQuery
+│   ├── RiskAssessor.java                # 只做「情绪标签 → 风险等级」映射（文本词表已删除）
+│   ├── TurnScreenService.java           # 回合前置判定：risk / riskSubject / riskEvidence / needKnowledge / needContext / searchQuery
 │   └── StructOutPut.java                # 结构化输出 DTO：StreamChatSession / StreamChatSessionItem / StreamChatSessionList / StreamChatMessageList
 ├── annotation/
 │   ├── CheckSessionOwner.java           # 水平越权校验注解
@@ -219,21 +221,28 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 │   └── SecurityConfig.java              # Spring Security 过滤链
 ├── controller/
 │   ├── PsychologicalChatController.java # 心理对话接口（含 SSE）
-│   └── UserController.java              # 认证与用户接口
+│   ├── UserController.java              # 认证与用户接口（含头像上传）
+│   └── AdminController.java             # 管理端：用户 / 会话 / 统计（@RequireAdmin）
 ├── rag/
 │   ├── RagDataInitializer.java          # 启动触发入库（失败不阻断启动）
 │   ├── RagIngestionService.java         # 扫目录 → 选切块策略 → 写入向量库（固定 id，幂等）
-│   ├── RagContextService.java           # 手动检索：改写词 → topK → 拼「参考资料」（失败降级）
+│   ├── RagContextService.java           # 手动检索：改写词 → recall → rerank → 优先级 → 后处理 → 拼参考资料
+│   ├── RerankService.java               # cross-encoder 重排（siliconflow bge-reranker），超时降级为向量顺序
+│   ├── RagIntentStore.java              # 上轮检索意图（rag_intent:<convId>，TTL 24h）
 │   ├── RagGate.java                     # 词表门控，现作为 TurnScreen 失败时的兜底
 │   ├── chunk/
 │   │   ├── DocumentChunker.java         # 切块接口：换数据源只加实现
 │   │   ├── MarkdownHeadingChunker.java  # 按 ## 小节切，超长再按段落/句子切
 │   │   └── QaChunker.java               # 按「问：」切（问答语料）
-│   └── config/RagConfig.java            # JedisPooled + RedisVectorStore 装配（不再挂 advisor）
+│   └── config/
+│       ├── RagConfig.java               # JedisPooled（带密码）+ RedisVectorStore 装配（initializeSchema=false）
+│       └── RagIndexInitializer.java     # 启动时 FT._LIST 检查 + FT.CREATE（DIM 1024），失败只告警
 ├── service/
 │   ├── ConsultationSessionService.java  # 会话 CRUD、越权校验、情绪分析落库、会话分页
 │   ├── ConsultationMessageService.java  # 消息 CRUD、情绪标签落库、最近 N 条查询
 │   ├── EmotionAnalysisService.java      # 情绪标签 + 会话情绪总结（核心）
+│   ├── AdminService.java                # 管理端查询与操作（用户/会话/统计）
+│   ├── FileStorageService.java          # 头像校验与落盘（UUID 命名）
 │   ├── UserService.java                 # 注册 / 登录 / 资料 / 改密 / 登出
 │   └── convert/                         # MessageConvert / UserConvert（DTO ↔ 实体）
 ├── common/
@@ -257,6 +266,25 @@ src/main/java/com/driedfish/project_psychology_health_assist/
     ├── ResponseUtil.java
     ├── SecurityUtils.java               # 当前登录用户
     └── SessionUtils.java                # sessionId ↔ dbSessionId、conversationId 统一生成
+```
+
+仓库顶层（前后端同仓）：
+
+```
+frontend/                    # React 19 + Vite + TS + Tailwind
+├── src/api/                 # http 封装（token/Result/认证失效跳转）、SSE、各业务接口
+├── src/features/            # auth / chat / settings / admin
+├── src/components/          # Avatar 等通用组件
+├── src/stores/ router/ lib/ types/
+├── nginx.conf               # 生产环境：静态资源 + /api 反代 + SSE 关缓冲
+└── Dockerfile
+
+deploy/
+├── docker-compose.yml       # mysql / redis / backend / web 四服务
+├── .env.example             # 密钥模板（真实 .env 不进 git）
+└── maven-settings.xml       # 阿里云 maven 镜像
+
+Dockerfile                   # 后端多阶段构建
 ```
 
 资源目录（RAG 语料）：
@@ -506,6 +534,17 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
    危机不检索并追加危机指令，闲聊不检索，外语/隐晦表达也能识别（词表降级为兜底）
 21. 手动检索：`RagContextService` 用改写词检索、拼成「参考资料」、失败降级；替代 `QuestionAnswerAdvisor`
 22. 回复语言跟随用户（不再强制简体中文）；危机话术首选 12356
+23. RAG rerank：`RerankService` 调 bge-reranker-v2-m3，候选 10 条按相关性全排序，3s 超时降级为向量顺序
+24. 来源优先级：`selectByPriority` 让权威语料（WHO/教育部/素养十条）排前，问答语料只补剩余位置
+25. 检索结果后处理：按 `source#序号` 去重、单块 300 字按句读截断、注入总量 900 字上限
+26. 多轮检索：`RagIntentStore`（Redis，TTL 24h）记住上一轮检索意图，`ScreenContext` 带上一轮用户/AI 尾部参与判定
+27. 风险主体分流：`riskSubject`（self/other/quote/none）+ 同伴求助话术；文本关键词词表彻底删除
+28. 账号安全加固：JWT 带 `jti` 防同秒重复；前端识别 `A023x/A030x` 自动回登录页
+29. 头像上传：`/api/user/avatar` + 本地落盘 + `/uploads/**` 静态映射 + 白名单放行
+30. 管理端：用户（搜索/禁用/重置密码/详情）、会话（风险过滤/查看对话）、概览统计与风险分布
+31. 向量索引自管：`RagIndexInitializer` 启动时检查并创建索引（DIM 1024 写死），失败只告警
+32. Docker 部署：后端多阶段构建 + 前端 nginx + compose 四服务，`docs/DEPLOY.md` 记录全流程
+33. 前端：React 19 + Vite + TS + Tailwind，登录/会话/流式聊天/设置/管理端，SSE 走 POST
 
 ---
 
