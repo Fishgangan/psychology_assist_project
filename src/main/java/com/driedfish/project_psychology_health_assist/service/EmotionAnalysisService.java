@@ -58,7 +58,7 @@ public class EmotionAnalysisService {
 
 
     // 更新会话情绪分析
-    public void updateSessionEmotionAnalysis(Long dbSessionId, String userMessage, String emotionTag) {
+    public void updateSessionEmotionAnalysis(Long dbSessionId, String emotionTag) {
         try {
             List<ConsultationMessageResponseDTO> recent =
                     consultationMessageService.getRecentMessages(dbSessionId, 10);

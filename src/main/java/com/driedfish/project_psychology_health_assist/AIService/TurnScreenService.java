@@ -17,6 +17,18 @@ import org.springframework.util.StringUtils;
 @Service
 public class TurnScreenService {
 
+    private final ChatClient turnScreenClient;
+    private final RagGate ragGate;
+    private final ObjectMapper objectMapper;
+
+    public TurnScreenService(@Qualifier("turnScreen") ChatClient turnScreenClient,
+                             RagGate ragGate,
+                             ObjectMapper objectMapper) {
+        this.turnScreenClient = turnScreenClient;
+        this.ragGate = ragGate;
+        this.objectMapper = objectMapper;
+    }
+
     public record TurnScreen(int risk,
                              boolean needKnowledge,
                              boolean needContext,
@@ -24,17 +36,6 @@ public class TurnScreenService {
                              boolean selfRelated,
                              RiskSubject riskSubject,
                              String riskEvidence) {
-    }
-
-    // 模型返回的原始 JSON 结构：riskSubject 用字符串接，再由 RiskSubject.fromCode 收敛，
-    // 免得模型大小写/拼写飘了直接抛反序列化异常
-    record RawScreen(int risk,
-                     boolean needKnowledge,
-                     boolean needContext,
-                     String searchQuery,
-                     boolean selfRelated,
-                     String riskSubject,
-                     String riskEvidence) {
     }
 
     // 判定所需的对话上下文：构造时就保证非 null，拼输入时不用再判空
@@ -50,16 +51,15 @@ public class TurnScreenService {
         }
     }
 
-    private final ChatClient turnScreenClient;
-    private final RagGate ragGate;
-    private final ObjectMapper objectMapper;
-
-    public TurnScreenService(@Qualifier("turnScreen") ChatClient turnScreenClient,
-                             RagGate ragGate,
-                             ObjectMapper objectMapper) {
-        this.turnScreenClient = turnScreenClient;
-        this.ragGate = ragGate;
-        this.objectMapper = objectMapper;
+    // 模型返回的原始 JSON 结构：riskSubject 用字符串接，再由 RiskSubject.fromCode 收敛，
+    // 免得模型大小写/拼写飘了直接抛反序列化异常
+    record RawScreen(int risk,
+                     boolean needKnowledge,
+                     boolean needContext,
+                     String searchQuery,
+                     boolean selfRelated,
+                     String riskSubject,
+                     String riskEvidence) {
     }
 
     // context：上一轮用户消息、上一轮 AI 回复尾部、上一轮检索意图，用来判断本轮是否依赖上文
@@ -71,6 +71,9 @@ public class TurnScreenService {
         return result;
     }
 
+    // ========================== 以下为私有方法 ==========================
+
+    // 调用模型解析前置意图
     private TurnScreen doScreen(String userMessage, ScreenContext context) {
         String input = "上次检索意图（可能为空）：\n" + context.lastIntent()
                 + "\n\n上一轮用户（可能为空）：\n" + context.lastUserUtterance()

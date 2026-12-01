@@ -8,6 +8,8 @@ import com.driedfish.project_psychology_health_assist.rag.RagIntentStore;
 import com.driedfish.project_psychology_health_assist.service.ConsultationMessageService;
 import com.driedfish.project_psychology_health_assist.service.ConsultationSessionService;
 import com.driedfish.project_psychology_health_assist.service.EmotionAnalysisService;
+import com.driedfish.project_psychology_health_assist.AIService.TurnScreenService.ScreenContext;
+import com.driedfish.project_psychology_health_assist.AIService.TurnScreenService.TurnScreen;
 import com.driedfish.project_psychology_health_assist.util.SessionUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -63,6 +65,8 @@ public class PsychologicalSupportService {
         this.turnScreenService=turnScreenService;
 
     }
+    //对话准备记录：一轮对话开始前装配好的全部上下文
+    private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen) {}
 
     //开始会话
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
@@ -112,39 +116,20 @@ public class PsychologicalSupportService {
                 //保存用户消息到Message表
                 userMessageId = consultationMessageService.saveUserMessage(dbSessionId, userMessage).getId();
             }
-            return userMessageId;})//返回占位符，等待流处理
+            //准备对话记录,判断前置意图
+            return prepareChatPreparation(conversationId, dbSessionId, userMessageId, userMessage);
+        })
             .subscribeOn(Schedulers.boundedElastic())
                 //用flatMapMany创建响应流
-                .flatMapMany(userMessageId ->{
+                .flatMapMany(chatPreparation ->{
                     StringBuilder aiResponse=new StringBuilder();
                     //调用AI助手
-                    // 先装配记忆：前置判定需要上一轮对话，判断本轮是否依赖上文
-                    List<Message> messages = conversationMemoryService.prepare(conversationId, dbSessionId, userMessage);
-                    TurnScreenService.ScreenContext context = new TurnScreenService.ScreenContext(
-                            lastUserUtterance(messages), lastAiTail(messages, 120), ragIntentStore.get(conversationId));
-                    TurnScreenService.TurnScreen screen = turnScreenService.screen(userMessage, context);
-                    // 依赖上文的追问也检索：用户问"那怎么办"时最需要具体办法
-                    boolean needRetrieval = screen.needKnowledge() || screen.needContext();
-                    String knowledge = null;
-                    if (needRetrieval) {
-                        knowledge = ragContextService.buildContext(userMessage, screen.searchQuery());
-                        // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
-                        ragIntentStore.save(conversationId, screen.searchQuery());
-                    }
-                    // 按"谁有风险"分流话术：本人→危机干预，他人→同伴求助，新闻/引用→不追加
-                    String directive = crisisDirective(screen);
-                    if (directive != null) {
-                        messages = appendDirective(messages, directive);
-                    }
-                    if (StringUtils.hasText(knowledge)) {
-                        messages = appendKnowledge(messages, knowledge);
-                    }
                     return chatClient.prompt()
-                                .messages(messages)
+                                .messages(chatPreparation.messages())
                                 .stream()
                                 .content()
                             // 处理流式响应
-                                .doOnNext(fragment-> aiResponse.append(fragment))
+                                .doOnNext(aiResponse::append)
                                 .doOnComplete(()->{
                                     String completeRes=aiResponse.toString();
                                         //记录本轮 AI 回复（流结束后调用）
@@ -154,10 +139,10 @@ public class PsychologicalSupportService {
                                                 conversationMemoryService.record(conversationId, completeRes);
                                                 consultationMessageService.saveAiMessage(dbSessionId, completeRes, currentAiModel);}
                                             //分析用户情绪：只有涉及自身状态时才做，纯知识问答跳过
-                                            if (screen.selfRelated()) {
-                                                String emotionTag = emotionAnalysisService.updateMessageEmotionTag(userMessageId, userMessage);
+                                            if (chatPreparation.screen().selfRelated()) {
+                                                String emotionTag = emotionAnalysisService.updateMessageEmotionTag(chatPreparation.userMessageId(), userMessage);
                                                 //更新会话情绪分析(json)
-                                                emotionAnalysisService.updateSessionEmotionAnalysis(dbSessionId, userMessage, emotionTag);
+                                                emotionAnalysisService.updateSessionEmotionAnalysis(dbSessionId,emotionTag);
                                             }
                                             conversationMemoryService.compactIfNeeded(conversationId, dbSessionId);
 
@@ -191,6 +176,56 @@ public class PsychologicalSupportService {
                 }  );
 
 
+    }
+
+    //删除会话
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSession(String sessionId,Long userId) {
+        Long dbSessionId = SessionUtils.extractSessionId(sessionId);
+        //检查会话是否属于当前用户
+        consultationSessionService.checkSessionOwner(dbSessionId,userId);
+        consultationMessageService.deleteMessagesBySessionId(dbSessionId);
+        consultationSessionService.deleteSession(dbSessionId);
+        conversationMemoryService.clear(SessionUtils.conversationId(sessionId));
+    }
+
+    // ========================== 以下为私有方法 ==========================
+
+    //聊天前置意图准备
+    private ChatPreparation prepareChatPreparation(String conversationId, Long dbSessionId,Long userMessageId, String userMessage) {
+        List<Message> messages;
+        ScreenContext context;
+        try {
+            // 先装配记忆：前置判定需要上一轮对话，判断本轮是否依赖上文
+            messages = conversationMemoryService.prepare(conversationId, dbSessionId, userMessage);
+            context = new ScreenContext(
+                    lastUserUtterance(messages), lastAiTail(messages, 120), ragIntentStore.get(conversationId));
+        } catch (Exception e) {
+            // 记忆装配失败也要能继续对话：退化成"系统提示 + 当前这句"，不丢用户的求助
+            log.warn("装配记忆失败，退化为无记忆继续：sessionId={}", dbSessionId, e);
+            messages = new ArrayList<>();
+            messages.add(new SystemMessage(PromptManage.PSYCHOLOGICAL_SUPPORT_SYSTEM_PROMPT));
+            messages.add(new UserMessage(userMessage));
+            context = ScreenContext.empty();
+        }
+        TurnScreen screen = turnScreenService.screen(userMessage, context);
+        // 依赖上文的追问也检索：用户问"那怎么办"时最需要具体办法
+        boolean needRetrieval = screen.needKnowledge() || screen.needContext();
+        String knowledge = null;
+        if (needRetrieval) {
+            knowledge = ragContextService.buildContext(userMessage, screen.searchQuery());
+            // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
+            ragIntentStore.save(conversationId, screen.searchQuery());
+        }
+        // 按"谁有风险"分流话术：本人→危机干预，他人→同伴求助，新闻/引用→不追加
+        String directive = crisisDirective(screen);
+        if (directive != null) {
+            messages = appendDirective(messages, directive);
+        }
+        if (StringUtils.hasText(knowledge)) {
+            messages = appendKnowledge(messages, knowledge);
+        }
+        return new ChatPreparation(userMessageId, messages,screen);
     }
 
     // 上一条用户消息（不含当前这句），用于判断追问是否依赖上文
@@ -250,17 +285,5 @@ public class PsychologicalSupportService {
         messages.set(lastIndex, new UserMessage(userMessage.getText() + "\n\n" + knowledge));
         return messages;
     }
-
-    //删除会话
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteSession(String sessionId,Long userId) {
-        Long dbSessionId = SessionUtils.extractSessionId(sessionId);
-        //检查会话是否属于当前用户
-        consultationSessionService.checkSessionOwner(dbSessionId,userId);
-        consultationMessageService.deleteMessagesBySessionId(dbSessionId);
-        consultationSessionService.deleteSession(dbSessionId);
-        conversationMemoryService.clear(SessionUtils.conversationId(sessionId));
-    }
-
-
 }
+
