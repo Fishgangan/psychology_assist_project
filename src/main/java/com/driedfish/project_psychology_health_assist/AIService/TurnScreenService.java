@@ -35,7 +35,8 @@ public class TurnScreenService {
                              String searchQuery,
                              boolean selfRelated,
                              RiskSubject riskSubject,
-                             String riskEvidence) {
+                             String riskEvidence,
+                             boolean isCat) {
     }
 
     // 判定所需的对话上下文：构造时就保证非 null，拼输入时不用再判空
@@ -59,15 +60,16 @@ public class TurnScreenService {
                      String searchQuery,
                      boolean selfRelated,
                      String riskSubject,
-                     String riskEvidence) {
+                     String riskEvidence,
+                     Boolean isCat) {
     }
 
     // context：上一轮用户消息、上一轮 AI 回复尾部、上一轮检索意图，用来判断本轮是否依赖上文
     public TurnScreen screen(String userMessage, ScreenContext context) {
         TurnScreen result = doScreen(userMessage, context);
-        log.info("前置判定：risk={} subject={} needKnowledge={} needContext={} selfRelated={} searchQuery={}",
+        log.info("前置判定：risk={} subject={} needKnowledge={} needContext={} selfRelated={} searchQuery={} isCat={}",
                 result.risk(), result.riskSubject(), result.needKnowledge(), result.needContext(),
-                result.selfRelated(), result.searchQuery());
+                result.selfRelated(), result.searchQuery(), result.isCat());
         return result;
     }
 
@@ -93,7 +95,7 @@ public class TurnScreenService {
         }
         // 回落：不做风险判断（词表误报太多，已删除），系统提示词里的危机红线仍在；检索词用原话
         return new TurnScreen(0, ragGate.shouldRetrieve(userMessage),
-                false, userMessage, true, RiskSubject.NONE, "");
+                false, userMessage, true, RiskSubject.NONE, "", false);
     }
 
     private TurnScreen parse(String content, String userMessage) {
@@ -112,8 +114,9 @@ public class TurnScreenService {
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
             String evidence = screen.riskEvidence() == null ? "" : StringUtils.truncate(screen.riskEvidence(), 50);
+            boolean isCat = screen.isCat() != null && screen.isCat();
             return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query,
-                    screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), evidence);
+                    screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), evidence, isCat);
         } catch (Exception e) {
             log.warn("前置判定 JSON 解析失败：{}", content);
             return null;

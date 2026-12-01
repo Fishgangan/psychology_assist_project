@@ -30,12 +30,22 @@ import reactor.core.scheduler.Schedulers;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+
+
+
 
 @Slf4j
 @Service
 public class PsychologicalSupportService {
+    // 乱码彩蛋：命中次数超过阈值后，有概率返回 index 0 的彩蛋话术
+    private static final int CAT_EGG_THRESHOLD = 5;
+    private static final int CAT_EGG_RATE = 40;
+
     @Value("${spring.ai.open-ai.chat.options.model:qwen3.8-27b}")
     private String currentAiModel;
+    private int catReplyCount = 0;
+    private int lastCatIndex = -1;
     private final ChatClient chatClient;
     private final RagContextService ragContextService;
     private final RagIntentStore ragIntentStore;
@@ -123,11 +133,15 @@ public class PsychologicalSupportService {
                 //用flatMapMany创建响应流
                 .flatMapMany(chatPreparation ->{
                     StringBuilder aiResponse=new StringBuilder();
-                    //调用AI助手
-                    return chatClient.prompt()
-                                .messages(chatPreparation.messages())
-                                .stream()
-                                .content()
+                    // 乱码不走模型：直接用固定话术，省一次主模型调用和检索
+                    Flux<String> tokens = chatPreparation.screen().isCat()
+                            ? Flux.just(pickCatReply())
+                            : chatClient.prompt()
+                                    .messages(chatPreparation.messages())
+                                    .stream()
+                                    .content();
+                    // 两条路径共用同一套后处理，否则彩蛋那条不会落库、历史里会缺一句
+                    return tokens
                             // 处理流式响应
                                 .doOnNext(aiResponse::append)
                                 .doOnComplete(()->{
@@ -284,6 +298,25 @@ public class PsychologicalSupportService {
         }
         messages.set(lastIndex, new UserMessage(userMessage.getText() + "\n\n" + knowledge));
         return messages;
+    }
+
+    // 乱码兜底话术：常规池取 1..n-1，index 0 是彩蛋，只在出现够多次后按概率触发
+    private String pickCatReply() {
+        catReplyCount++;
+        int size = PromptManage.CAT_REPLIES.size();
+        if (size <= 1) {
+            return PromptManage.CAT_REPLIES.get(0);
+        }
+        if (catReplyCount > CAT_EGG_THRESHOLD && ThreadLocalRandom.current().nextInt(100) < CAT_EGG_RATE) {
+            return PromptManage.CAT_REPLIES.get(0);
+        }
+        // 在 size-1 里抽，再映射着跳过上一条，保证均匀且不连续重复
+        int index = 1 + ThreadLocalRandom.current().nextInt(size - 1);
+        if (index == lastCatIndex) {
+            index = 1 + (index - 1 + 1) % (size - 1);
+        }
+        lastCatIndex = index;
+        return PromptManage.CAT_REPLIES.get(index);
     }
 }
 
