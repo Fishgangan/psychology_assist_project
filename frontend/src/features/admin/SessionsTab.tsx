@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchSessionDetail, fetchSessions } from '../../api/admin'
-import type { AdminSessionDetail, AdminSessionItem } from '../../api/admin'
+import { fetchSessions } from '../../api/admin'
+import type { AdminSessionItem } from '../../api/admin'
 import { formatEpoch } from '../../lib/format'
 
 const PAGE_SIZE = 10
@@ -21,7 +21,6 @@ export default function SessionsTab() {
   const [riskLevel, setRiskLevel] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [detail, setDetail] = useState<AdminSessionDetail | null>(null)
 
   const load = useCallback(
     async (page: number): Promise<void> => {
@@ -45,14 +44,6 @@ export default function SessionsTab() {
   useEffect(() => {
     void load(1)
   }, [load])
-
-  const openDetail = async (id: number): Promise<void> => {
-    try {
-      setDetail(await fetchSessionDetail(id))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载失败')
-    }
-  }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
@@ -99,7 +90,6 @@ export default function SessionsTab() {
               <th className="px-4 py-3">用户</th>
               <th className="px-4 py-3">消息数</th>
               <th className="px-4 py-3">开始时间</th>
-              <th className="px-4 py-3">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -114,20 +104,11 @@ export default function SessionsTab() {
                 <td className="px-4 py-3 text-slate-500">
                   {session.startedAt ? formatEpoch(session.startedAt) : '-'}
                 </td>
-                <td className="px-4 py-3">
-                  <button
-                    type="button"
-                    className="text-xs text-emerald-600 hover:underline"
-                    onClick={() => void openDetail(session.id)}
-                  >
-                    查看消息
-                  </button>
-                </td>
               </tr>
             ))}
             {sessions.length === 0 && !loading && (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-400">
+                <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
                   没有匹配的会话
                 </td>
               </tr>
@@ -157,44 +138,6 @@ export default function SessionsTab() {
           下一页
         </button>
       </div>
-
-      {detail && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-slate-900/40 px-4">
-          <div className="flex h-[80vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-              <div>
-                <h3 className="text-sm font-medium text-slate-800">
-                  会话 #{detail.session.id} · {detail.session.sessionTitle}
-                </h3>
-                <p className="text-xs text-slate-400">共 {detail.total} 条消息</p>
-              </div>
-              <button
-                type="button"
-                className="text-slate-400 hover:text-slate-600"
-                onClick={() => setDetail(null)}
-              >
-                关闭
-              </button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-              {detail.messages.map((message, index) => {
-                const isUser = message.senderType === 1
-                return (
-                  <div key={message.id ?? index} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-                    <div
-                      className={`max-w-[80%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${
-                        isUser ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {message.content}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

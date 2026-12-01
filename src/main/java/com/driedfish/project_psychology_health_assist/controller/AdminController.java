@@ -72,14 +72,18 @@ public class AdminController {
         return Result.success(adminService.pageSessions(pageNum, pageSize, userId, riskLevel));
     }
 
-    //会话详情（含消息分页）
-    @RequireAdmin
-    @GetMapping("/sessions/{id}")
-    public Result<AdminSessionDetailDTO> getSessionDetail(@PathVariable Long id,
-                                                          @RequestParam(defaultValue = "1") int pageNum,
-                                                          @RequestParam(defaultValue = "10") int pageSize) {
-        return Result.success(adminService.getSessionDetail(id, pageNum, pageSize));
-    }
+    // 会话详情（含消息分页）
+    // 暂停开放：管理员能看到任意用户完整对话，权限过重（见路线图 M13 权限收敛）。
+    // 需要的场景应改为「用户举报 → 按需授权查看」，而不是后台随时可翻。
+    // 恢复前请先补：审计日志 + 查看理由 + 最小范围（单会话/单时间段）。
+    //
+    // @RequireAdmin
+    // @GetMapping("/sessions/{id}")
+    // public Result<AdminSessionDetailDTO> getSessionDetail(@PathVariable Long id,
+    //                                                       @RequestParam(defaultValue = "1") int pageNum,
+    //                                                       @RequestParam(defaultValue = "10") int pageSize) {
+    //     return Result.success(adminService.getSessionDetail(id, pageNum, pageSize));
+    // }
 
     //概览统计
     @RequireAdmin

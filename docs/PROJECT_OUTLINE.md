@@ -181,8 +181,8 @@ ConsultationMessageService  ──→  Mapper / 独立，不反向依赖上层
 | `GET` | `/api/admin/users/{id}` | 用户详情 |
 | `PUT` | `/api/admin/users/{id}/status` | 启用（1）/ 禁用（0）；service 层再校验管理员 |
 | `POST` | `/api/admin/users/{id}/reset-password` | 重置密码，随机明文仅返回一次；service 层再校验管理员 |
-| `GET` | `/api/admin/sessions` | 全部会话分页，可按 `userId`、`riskLevel` 过滤（`-1` 表示"未分析"） |
-| `GET` | `/api/admin/sessions/{id}` | 会话详情 + 消息分页 |
+| `GET` | `/api/admin/sessions` | 全部会话分页，可按 `userId`、`riskLevel` 过滤（`-1` 表示"未分析"）；**只返回标题/条数/时间，不含消息内容** |
+| ~~`GET`~~ | ~~`/api/admin/sessions/{id}`~~ | **已停用**：管理员可看任意用户完整对话，权限过重（路线图 M13）。恢复前提：审计日志 + 查看理由 + 按需授权 |
 | `GET` | `/api/admin/stats/overview` | 用户 / 会话 / 消息 / AI 消息数 |
 | `GET` | `/api/admin/stats/risk` | 风险看板：各风险等级的会话数（SQL 聚合，不暴露情绪标签） |
 
@@ -546,6 +546,9 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 31. 向量索引自管：`RagIndexInitializer` 启动时检查并创建索引（DIM 1024 写死），失败只告警
 32. Docker 部署：后端多阶段构建 + 前端 nginx + compose 四服务，`docs/DEPLOY.md` 记录全流程
 33. 前端：React 19 + Vite + TS + Tailwind，登录/会话/流式聊天/设置/管理端，SSE 走 POST
+34. 乱码兜底：`TurnScreen.isCat` 由模型判定（`sbbvharfrf`、随机汉字串 → true），
+    命中后直接用固定话术集合返回，**跳过 RAG 检索与主模型调用**，只花一次前置判定的小模型调用；
+    彩蛋话术 index 0 在命中次数 > 5 后按 40% 概率触发，其余均匀抽取且不与上一条重复
 
 ---
 
@@ -694,6 +697,8 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 5. 情绪分析数据源用 **MySQL 的 message 表**（稳定，不被压缩），不依赖 Redis 记忆。
 6. 会话情绪 JSON 沿用原作者 11 字段格式，字段名不可随意改。
 7. 情绪只从**用户消息**提取，AI 回复不参与。
+8. **乱码走短路**：`isCat=true` 时跳过检索与主模型，直接用固定话术；
+   但回复**必须**经过同一条 `doOnNext/doOnComplete` 链路——否则不会落库，历史里会缺一句。
 
 ### 10.2 技术规范
 1. 依赖注入用**构造器注入 + final 字段**，`@Qualifier` 放构造器参数上。
