@@ -94,7 +94,9 @@ class RagContextServiceTest {
 
         assertNotNull(context);
         assertTrue(context.contains("文档1"));
-        assertTrue(context.contains("请优先依据以上材料回答"));
+        // 资料仍拼在 user 消息里，但用标签包住，并要求不复述、不提"资料"这类词
+        assertTrue(context.contains("<retrieved_context>"));
+        assertTrue(context.contains("禁止逐字复述"));
     }
 
     @Test
