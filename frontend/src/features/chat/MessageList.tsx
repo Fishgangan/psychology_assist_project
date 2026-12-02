@@ -144,6 +144,19 @@ export default function MessageList({
                     </span>
                   )}
 
+                  {/* 引用溯源：只显示标题与章节，不展示原文片段（避免被当成诊断依据） */}
+                  {!isUser && message.sources && message.sources.length > 0 && (
+                    <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-2 text-[11px] text-slate-400">
+                      <span className="text-slate-500">参考</span>
+                      {message.sources.map((item, index) => (
+                        <div key={`${item.source}-${index}`}>
+                          [{index + 1}] {item.title}
+                          {item.section ? ` · ${item.section}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {/* 操作只在悬停时出现，避免界面太吵 */}
                   <div className="mt-1 flex gap-3 text-[11px] text-slate-400 opacity-0 transition group-hover:opacity-100">
                     {!isUser && (

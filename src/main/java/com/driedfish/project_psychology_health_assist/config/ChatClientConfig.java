@@ -3,6 +3,7 @@ import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
@@ -15,10 +16,18 @@ import org.springframework.web.client.RestClient;
 public class ChatClientConfig {
 
     //心理对话
+    //默认选项在这里声明，服务层就不必每次重建 options：
+    //- model 仍以 yml 为准（spring.ai.open-ai.chat.options.model）
+    //- streamUsage 让流式响应的最后一块带上 token 用量，用于记录成本
     @Bean("chat")
-    public ChatClient chatClient(ChatClient.Builder builder) {
+    public ChatClient chatClient(ChatClient.Builder builder,
+                                 @Value("${spring.ai.open-ai.chat.options.model:qwen4-max}") String chatModel) {
         return builder
                 //.defaultAdvisors(new SimpleLoggerAdvisor(10))   // order=10 > RAG 的 0,调试用，注释掉后正常运行
+                .defaultOptions(OpenAiChatOptions.builder()
+                        .model(chatModel)
+                        .streamUsage(true)
+                        .build())
                 .build();
     }
     //情绪标签

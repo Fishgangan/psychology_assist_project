@@ -11,7 +11,7 @@ import {
 import { streamChat } from '../../api/sse'
 import { getCurrentUser, logout } from '../../api/user'
 import { useAuthStore } from '../../stores/auth'
-import type { ChatMessage, SessionEmotion, SessionItem } from '../../types/api'
+import type { ChatMessage, MessageSource, SessionEmotion, SessionItem } from '../../types/api'
 import Composer from './Composer'
 import EmotionPanel, { EmotionContent } from './EmotionPanel'
 import MessageList from './MessageList'
@@ -195,36 +195,41 @@ export default function ChatPage() {
       setError(null)
       setDraft('')
       let buffer = ''
+      // sources 在流结束前单独到达，先暂存，追加消息时一起带上
+      let sources: MessageSource[] | undefined
 
       abortRef.current = streamChat(
         targetId,
         text,
         {
-        onDelta: (delta) => {
-          buffer += delta
-          setDraft(buffer)
+          onDelta: (delta) => {
+            buffer += delta
+            setDraft(buffer)
+          },
+          onSources: (list) => {
+            sources = list
+          },
+          onDone: () => {
+            setStreaming(false)
+            setDraft('')
+            if (buffer) {
+              setMessages((prev) => [...prev, { senderType: 2, content: buffer, sources }])
+            }
+            void refreshSessions()
+            // 情绪分析在服务端异步跑（两次模型调用），1.5s 常常还没写完，
+            // 所以隔 2s 再取，最多取 3 次，拿到就停
+            pollEmotion(targetId)
+          },
+          onError: (err) => {
+            setStreaming(false)
+            setDraft('')
+            setError(err.message)
+            if (buffer) {
+              // 半截内容只留在前端：后端断连不落库，刷新后自然消失，和"不留半截"的约定一致
+              setMessages((prev) => [...prev, { senderType: 2, content: buffer, sources, interrupted: true }])
+            }
+          },
         },
-        onDone: () => {
-          setStreaming(false)
-          setDraft('')
-          if (buffer) {
-            setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
-          }
-          void refreshSessions()
-          // 情绪分析在服务端异步跑（两次模型调用），1.5s 常常还没写完，
-          // 所以隔 2s 再取，最多取 3 次，拿到就停
-          pollEmotion(targetId)
-        },
-        onError: (err) => {
-          setStreaming(false)
-          setDraft('')
-          setError(err.message)
-          if (buffer) {
-            // 半截内容只留在前端：后端断连不落库，刷新后自然消失，和"不留半截"的约定一致
-            setMessages((prev) => [...prev, { senderType: 2, content: buffer, interrupted: true }])
-          }
-        },
-      },
         { regenerate },
       )
     },

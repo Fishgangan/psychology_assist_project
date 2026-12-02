@@ -57,13 +57,10 @@ public class GlobalExceptionHandler {
     //IO异常处理
     @ExceptionHandler(IOException.class)
     public void handleIOException(HttpServletResponse response, HttpServletRequest request, IOException e){
-        // 排查埋点：这条异常是被哪次派发触发的（REQUEST=原始请求，ERROR=内部 forward 到 /error，ASYNC=异步派发）
-        log.info("[TRACE-advice] type={} committed={} dispatch={} uri={} msg={}",
-                e.getClass().getSimpleName(), response.isCommitted(),
-                request.getDispatcherType(), request.getRequestURI(), e.getMessage());
-
+        // 响应已提交（多为客户端断连）：只在不影响业务的地方记 debug
         if(response.isCommitted()){
-            log.info("[SSE] 响应已提交，无法写回错误（多为客户端断连）。{}",e.getMessage());
+            log.debug("响应已提交，无法写回错误：dispatch={} uri={} msg={}",
+                    request.getDispatcherType(), request.getRequestURI(), e.getMessage());
             return;
         }
 

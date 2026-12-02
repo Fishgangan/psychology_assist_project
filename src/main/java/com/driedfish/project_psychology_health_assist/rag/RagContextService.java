@@ -8,10 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 // RAG 检索：粗召回 → rerank → 拼「参考资料」。
 // 用改写词而不是用户原话：口语化问句和英文提问都能落到同一套中文语料上。
@@ -39,9 +36,16 @@ public class RagContextService {
         this.rerankService = rerankService;
         this.recallTopK = recallTopK;
     }
+    // 检索结果：context 拼进 prompt；sources 用于前端引用溯源（M7）
+    public record RagResult(String context, List<SourceRef> sources) {
+    }
+
+    // 一条出处：标题 + 来源文件 + 章节，足够用户核对，不暴露 chunk 全文
+    public record SourceRef(String title, String source, String section) {
+    }
 
     // 返回可直接拼进 prompt 的参考资料；没有命中或失败时返回 null
-    public String buildContext(String userMessage, String searchQuery) {
+    public RagResult buildContext(String userMessage, String searchQuery) {
         String query = buildQuery(userMessage, searchQuery);
         if (!StringUtils.hasText(query)) {
             return null;
@@ -55,13 +59,23 @@ public class RagContextService {
             List<Document> ranked = rerankService.rerank(query, candidates);
             List<Document> selected = selectByPriority(ranked);
             String context = formatContext(selected);
-            if(!StringUtils.hasText(context)) {return null;}
+            if(!StringUtils.hasText(context)) {
+                return null;
+            }
 
-            return "<retrieved_context>\n" + context + "\n</retrieved_context>\n\n" +
+            String prompt = "<retrieved_context>\n" + context + "\n</retrieved_context>\n\n" +
                     "上文是背景信息，只用来帮你组织回答：\n" +
                     "1. 用你自己的话讲，禁止逐字复述，禁止贴出编号或标题；\n" +
                     "2. 禁止向用户提及参考、资料、检索、文档、材料这类词，把这些内容当作你本来就懂的常识；\n" +
                     "3. 信息不够就直说你了解得有限，不要补全、不要猜测。";
+            List<SourceRef> sources = new ArrayList<>();
+            for (Document doc : selected) {
+                String source = Objects.toString(doc.getMetadata().get("source"), sourceFromId(doc.getId()));
+                String title = Objects.toString(doc.getMetadata().get("title"), source);
+                String section = Objects.toString(doc.getMetadata().get("section"), "");
+                sources.add(new SourceRef(title, source, section));
+            }
+            return new RagResult(prompt, sources);
         } catch (Exception e) {
             log.warn("RAG 检索失败，跳过注入：{}", query, e);
             return null;
@@ -149,5 +163,12 @@ public class RagContextService {
         }
         String head = cut > 0 ? text.substring(0, cut) : text.substring(0, maxLength);
         return head + "…";
+    }
+    private String sourceFromId(String id) {
+        if (!StringUtils.hasText(id)) {
+            return "";
+        }
+        int index = id.indexOf('#');
+        return index > 0 ? id.substring(0, index) : id;
     }
 }

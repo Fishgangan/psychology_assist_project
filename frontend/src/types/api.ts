@@ -42,12 +42,20 @@ export interface SessionList {
   total: number
 }
 
+export interface MessageSource {
+  title: string
+  source: string
+  section: string
+}
+
 export interface ChatMessage {
   id?: number
   senderType: number // 1 用户 / 2 AI
   content: string
   emotionTag?: string | null
   createdAt?: string
+  // 引用的知识出处（M7）：只有命中 RAG 的那一轮才有
+  sources?: MessageSource[]
   // 仅前端临时态：流被中断时保留已生成的部分，刷新后不会再出现（后端不保存半截回复）
   interrupted?: boolean
 }

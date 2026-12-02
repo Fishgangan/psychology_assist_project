@@ -75,7 +75,7 @@ public class RerankService {
                 log.warn("rerank 返回空结果，退回向量顺序");
                 return candidates;
             }
-            log.info("rerank 完成：候选 {} 条，按相关性排序", candidates.size());
+            log.debug("rerank 完成：候选 {} 条，按相关性排序", candidates.size());
             return ranked;
         } catch (Exception e) {
             // 超时 / 5xx / 额度不足都走这里：宁可少排一次，也不能让对话没有参考资料

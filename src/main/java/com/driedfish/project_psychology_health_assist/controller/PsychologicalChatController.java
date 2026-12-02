@@ -48,25 +48,32 @@ public class PsychologicalChatController {
     public Flux<ServerSentEvent<String>> streamChat(@Valid @RequestBody ConsultationStreamDTO streamDTO){
         //获取当前用户
         Long userId = SecurityUtils.getUserId();
-        //排查埋点：确认流式接口已经被调用，之后没日志说明没走到这里
-        log.info("[TRACE-controller] 进入流式接口 sessionId={} regenerate={}",
-                streamDTO.getSessionId(), streamDTO.isRegenerate());
         return psychologicalSupportService.streamPsychologicalChat(
                         streamDTO.getSessionId(), streamDTO.getUserMessage(), userId, streamDTO.isRegenerate())
-                .map(fragment->{
-                    return ServerSentEvent.<String>builder()
-                            .event("message")
-                            .data(JSONUtil.toJsonStr(Result.success(Map.of("content",fragment,"type","normal")))).build();
-                })
+                .map(chunk -> "sources".equals(chunk.event())
+                        // 出处单独一个事件，前端渲染成"参考"列表
+                        // 转成 Map 再序列化：Hutool 不认识 record 的访问器，直接序列化会得到空对象
+                        ? ServerSentEvent.<String>builder()
+                                .event("sources")
+                                .data(JSONUtil.toJsonStr(Result.success(
+                                        chunk.sources().stream()
+                                                .map(source -> Map.of(
+                                                        "title", source.title(),
+                                                        "source", source.source(),
+                                                        "section", source.section()))
+                                                .toList())))
+                                .build()
+                        : ServerSentEvent.<String>builder()
+                                .event("message")
+                                .data(JSONUtil.toJsonStr(Result.success(
+                                        Map.of("content", chunk.text(), "type", "normal"))))
+                                .build())
                 .concatWith(Flux.just(ServerSentEvent.<String>builder()
                         .event("done")
                         .data("{}")
                         .build()))
                 //ai中途处理异常
                 .onErrorResume(error->{
-                    //排查埋点：能走到这里说明错误是从下游传来、且还没到 advice
-                    log.info("[TRACE-controller] 流式链路异常 type={} msg={}",
-                            error.getClass().getSimpleName(), error.getMessage());
                     log.error("ai中途处理异常",error);
                     return Flux.just(ServerSentEvent.<String>builder()
                         .event("error")

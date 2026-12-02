@@ -166,7 +166,7 @@ ConsultationMessageService  ──→  Mapper / 独立，不反向依赖上层
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `POST` | `/api/psychological-chat/session/start` | 创建心理咨询会话 |
-| `POST` | `/api/psychological-chat/stream` | SSE 流式生成 AI 回复；受 `@CheckSessionOwner` 保护 |
+| `POST` | `/api/psychological-chat/stream` | SSE 流式生成 AI 回复；受 `@CheckSessionOwner` 保护。事件：`message`（正文片段）/ `sources`（出处，可选）/ `done` / `error` |
 | `GET` | `/api/psychological-chat/sessions` | 分页查询当前用户会话列表 |
 | `GET` | `/api/psychological-chat/session/{sessionId}/messages` | 分页查询会话消息；受归属校验保护 |
 | `DELETE` | `/api/psychological-chat/sessions/{sessionId}` | 删除会话；受归属校验保护 |
@@ -227,7 +227,7 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 ├── rag/
 │   ├── RagDataInitializer.java          # 启动触发入库（失败不阻断启动）
 │   ├── RagIngestionService.java         # 扫目录 → 选切块策略 → 写入向量库（固定 id，幂等）
-│   ├── RagContextService.java           # 手动检索：改写词 → recall → rerank → 优先级 → 后处理 → 拼参考资料
+│   ├── RagContextService.java           # 手动检索：改写词 → recall → rerank → 优先级 → 后处理 → 拼参考资料 + 出处
 │   ├── RerankService.java               # cross-encoder 重排（siliconflow bge-reranker），超时降级为向量顺序
 │   ├── RagIntentStore.java              # 上轮检索意图（rag_intent:<convId>，TTL 24h）
 │   ├── RagGate.java                     # 词表门控，现作为 TurnScreen 失败时的兜底
@@ -549,7 +549,15 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 33. 前端：React 19 + Vite + TS + Tailwind，登录/会话/流式聊天/设置/管理端，SSE 走 POST
 34. 乱码兜底：`TurnScreen.isCat` 由模型判定（`sbbvharfrf`、随机汉字串 → true），
     命中后直接用固定话术集合返回，**跳过 RAG 检索与主模型调用**，只花一次前置判定的小模型调用；
-    彩蛋话术 index 0 在命中次数 > 5 后按 40% 概率触发，其余均匀抽取且不与上一条重复
+    彩蛋话术 index 0 按 10% 概率触发，其余均匀抽取且不与上一条重复；
+    代码另加长度守卫：输入不足 6 个字符一律不判乱码（防标点/短句误判）
+35. 引用溯源（M7）：`RagContextService` 返回 `RagResult(context, sources)`；流式在正文结束后推送
+    `event: sources`，前端在气泡下方展示「参考」列表（标题 + 章节，不展示原文片段）；
+    未命中或 RAG 降级时不推送
+36. 重新生成：`regenerate=true` 时撤销上一轮（不重复存用户消息 → 删尾条 AI 消息 → 弹掉记忆尾部 → 重新生成）；
+    已压缩进摘要的轮次拒绝；请求体文本与库不一致时以库为准并告警
+37. 启动预热：`StartupWarmupRunner` 并行空跑一次 screen 与主对话，首请求不再吃冷启动开销
+38. 观测：主对话开启 `streamUsage`，流结束打印 `prompt/completion/total`；其余耗时日志默认降到 debug
 
 ---
 
@@ -817,6 +825,8 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 - [ ] 断连不保存半截回复（已定稿）：`doOnComplete` 不执行即可，前端补"回复已中断"提示。
 - [x] ~~**重新生成 = 撤销上一轮**~~：已完成——`regenerate` 标记 → 不重复存用户消息 → 删尾条 AI 消息 →
   记忆尾部弹掉一轮 → 重新生成；已压缩进摘要的轮次拒绝（7012）；请求体文本与库不一致时以库为准并告警。
+- [x] ~~**M7 引用溯源**~~：已完成——`sources` 事件 + 前端「参考」列表；只给标题与章节，不给原文片段。
+- [ ] 出处不可点击：当前只展示文本，若要做"点开看原文"，需要在库里保留 chunk 原文（目录 `data/rag/` 已有源文件）。
 - [ ] 用户记忆库（语义记忆）：建 `user_memory` 表 + `UserMemoryService`（双通道抽取 + 按 `fact_key` 覆盖）+ `assemble` 注入【关于你】段落；删除记忆能力归入 M7。详见 §9 阶段 2。
 - [ ] **风险细分信号（M7 一起做）**：`riskLevel` 维持 0/1/2 契约不变，screen 额外输出 `riskSignals`（ideation / plan / intent / means / recentAttempt）；紧急模式（plan/means/attempt）不再追问，直接给 110/120 并要求立刻找身边的人。
 - [ ] **改写收益待评估**：`searchQuery` 由模型自由改写，可能引入原话没有的主题，也可能丢信息

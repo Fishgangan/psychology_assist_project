@@ -11,6 +11,8 @@ import com.driedfish.project_psychology_health_assist.rag.RagIntentStore;
 import com.driedfish.project_psychology_health_assist.service.ConsultationMessageService;
 import com.driedfish.project_psychology_health_assist.service.ConsultationSessionService;
 import com.driedfish.project_psychology_health_assist.service.EmotionAnalysisService;
+import com.driedfish.project_psychology_health_assist.rag.RagContextService.RagResult;
+import com.driedfish.project_psychology_health_assist.rag.RagContextService.SourceRef;
 import com.driedfish.project_psychology_health_assist.AIService.TurnScreenService.ScreenContext;
 import com.driedfish.project_psychology_health_assist.AIService.TurnScreenService.TurnScreen;
 import com.driedfish.project_psychology_health_assist.util.SessionUtils;
@@ -21,7 +23,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -32,7 +33,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Schedulers;
 
-import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -81,11 +81,22 @@ public class PsychologicalSupportService {
         this.turnScreenService=turnScreenService;
 
     }
+
+    public record ChatChunk(String event, String text, List<RagContextService.SourceRef> sources) {
+        static ChatChunk message(String text) {
+            return new ChatChunk("message", text, List.of());
+        }
+
+        static ChatChunk sources(List<RagContextService.SourceRef> sources) {
+            return new ChatChunk("sources", "", sources);
+        }
+    }
+
     //对话准备记录：一轮对话开始前装配好的全部上下文
     //startedAt：请求进入时的时间戳，用于统计首字延迟（排查用，稳定后可移除）
     //userMessage：真正参与本轮的那句（重新生成时是库里的原文，不是请求体）
     private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen,
-                                   long startedAt, String userMessage) {}
+                                   long startedAt, String userMessage,List<SourceRef> sources)  {}
 
     //开始会话
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
@@ -110,7 +121,7 @@ public class PsychologicalSupportService {
 
     }
     //流式对话
-    public Flux<String> streamPsychologicalChat(String sessionId,String userMessage,Long userId,boolean regenerate) {
+    public Flux<ChatChunk> streamPsychologicalChat(String sessionId,String userMessage,Long userId,boolean regenerate) {
 
         Long dbSessionId = SessionUtils.extractSessionId(sessionId);
         String conversationId = SessionUtils.conversationId(sessionId);
@@ -155,47 +166,43 @@ public class PsychologicalSupportService {
                     // 流式响应默认不带 usage，最后一块才带；存下来给末尾日志用
                     AtomicReference<Usage> usageRef = new AtomicReference<>();
                     // 乱码不走模型：直接用固定话术，省一次主模型调用和检索
-                    Flux<String> tokens = chatPreparation.screen().isCat()
-                            ? Flux.just(pickCatReply())
+                    Flux<ChatChunk> tokens = chatPreparation.screen().isCat()
+                            ? Flux.just(ChatChunk.message(pickCatReply()))
                             : chatClient.prompt()
                                     .messages(chatPreparation.messages())
-                                    .options(OpenAiChatOptions.builder()
-                                            .model(currentAiModel)
-                                            // 让服务端在最后一块里带上 token 用量
-                                            .streamUsage(true)
-                                            .build())
                                     .stream()
                                     .chatResponse()
                                     .doOnNext(response -> {
-                                        // 用量只在最后一块出现，拿到就存
-                                        if (response.getMetadata() != null
-                                                && response.getMetadata().getUsage() != null
-                                                && response.getMetadata().getUsage().getTotalTokens() > 0) {
-                                            usageRef.set(response.getMetadata().getUsage());
+                                        // metadata 永不为 null；usage 可能为空对象，用 totalTokens 判断有没有真数据
+                                        Usage usage = response.getMetadata().getUsage();
+                                        if (usage != null && usage.getTotalTokens() > 0) {
+                                            usageRef.set(usage);
                                         }
                                     })
-                                    // 只有带内容的分片才是一段正文；最后一块通常只有 usage（无正文，不能返回 null）
-                                    .mapNotNull(response -> response.getResult() == null
-                                            ? null : response.getResult().getOutput().getText())
-                                    .filter(StringUtils::hasText);
+                                    // 实测：最后一块只带 usage、没有 generation，getResult() 会返回 null，
+                                    // 所以这里必须判空（IDE 提示 always false 是错的）
+                                    .mapNotNull(response -> response.getResults().isEmpty()
+                                            ? null
+                                            : response.getResults().getFirst().getOutput().getText())
+                                    .filter(StringUtils::hasText)
+                                    .map(ChatChunk::message);
+                    if (!chatPreparation.sources().isEmpty()) {
+                        tokens = tokens.concatWith(Flux.just(ChatChunk.sources(chatPreparation.sources())));
+                    }
                     // 两条路径共用同一套后处理，否则彩蛋那条不会落库、历史里会缺一句
                     return tokens
                             // 处理流式响应
-                                .doOnNext(fragment -> {
-                                    aiResponse.append(fragment);
-                                    // 断连验证用：第 1 个和每 20 个 token 打一条，看断开后是否还在到达
-                                    int count = tokenCount.incrementAndGet();
-                                    if (count == 1) {
+                                .doOnNext(chunk -> {
+                                    if (!"message".equals(chunk.event())) {
+                                        return;
+                                    }
+                                    aiResponse.append(chunk.text());
+                                    if (tokenCount.incrementAndGet() == 1) {
                                         log.info("首字延迟 {}ms, sessionId={}",
                                                 System.currentTimeMillis() - chatPreparation.startedAt(), sessionId);
                                     }
-                                    if (count == 1 || count % 20 == 0) {
-                                        log.info("token 到达 #{}, 已累计 {} 字, sessionId={}",
-                                                count, aiResponse.length(), sessionId);
-                                    }
                                 })
                                 // 断连验证用：真被取消时会走到这里
-                                .doOnCancel(() -> log.info("上游收到 cancel：sessionId={}", sessionId))
                                 .doOnComplete(()->{
                                     String completeRes=aiResponse.toString();
                                     Usage usage = usageRef.get();
@@ -234,10 +241,14 @@ public class PsychologicalSupportService {
                                 .doOnError(error->{
                                         log.error("AI助手调用失败",error);
                                 })
-                            // 终止信号：CANCEL=客户端断开，ON_ERROR=链路出错，ON_COMPLETE=正常结束
+                            // 终止信号：CANCEL=客户端断开，ON_COMPLETE=正常结束，ON_ERROR=链路出错
                             .doFinally(signalType->{
-                                log.info("流终止：signal={} 已生成 {} 字, sessionId={}",
-                                        signalType, aiResponse.length(), sessionId);
+                                if (signalType == SignalType.CANCEL) {
+                                    log.info("客户端断连，已生成 {} 字, sessionId={}", aiResponse.length(), sessionId);
+                                } else {
+                                    log.info("流终止：signal={} 已生成 {} 字, sessionId={}",
+                                            signalType, aiResponse.length(), sessionId);
+                                }
                             });
                 }  );
 
@@ -284,10 +295,9 @@ public class PsychologicalSupportService {
         return lastUser;
     }
 
-    //聊天前置意图准备（startedAt 只用于统计耗时，排查完可移除）
+    //聊天前置意图准备（startedAt 只用于统计首字延迟）
     private ChatPreparation prepareChatPreparation(String conversationId, Long dbSessionId,Long userMessageId,
                                                    String userMessage, long startedAt) {
-        long tMemoryStart = System.currentTimeMillis();
         List<Message> messages;
         ScreenContext context;
         try {
@@ -303,38 +313,30 @@ public class PsychologicalSupportService {
             messages.add(new UserMessage(userMessage));
             context = ScreenContext.empty();
         }
-        long tScreenStart = System.currentTimeMillis();
         TurnScreen screen = turnScreenService.screen(userMessage, context);
-        long tRagStart = System.currentTimeMillis();
         // 依赖上文的追问也检索：用户问"那怎么办"时最需要具体办法
         boolean needRetrieval = screen.needKnowledge() || screen.needContext();
         String knowledge = null;
+        List<SourceRef> sources = new ArrayList<>();
         if (needRetrieval) {
-            knowledge = ragContextService.buildContext(userMessage, screen.searchQuery());
+            RagResult ragResult = ragContextService.buildContext(userMessage, screen.searchQuery());
+            if(ragResult != null){
+                knowledge = ragResult.context();
+                sources = ragResult.sources();
+            }
             // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
             ragIntentStore.save(conversationId, screen.searchQuery());
         }
-        long tRagEnd = System.currentTimeMillis();
         // 按"谁有风险"分流话术：本人→危机干预，他人→同伴求助，新闻/引用→不追加
         String directive = crisisDirective(screen);
         if (directive != null) {
             messages = appendDirective(messages, directive);
         }
-        if (StringUtils.hasText(knowledge)) {
+        // 顺序有意义：先定话术（system），再补资料（user），不要把两者塞进同一条消息
+        if (knowledge != null) {
             messages = appendKnowledge(messages, knowledge);
         }
-        // 排查埋点：首字延迟里"准备阶段"到底花在哪
-        log.info("准备耗时：db={}ms memory={}ms screen={}ms rag={}ms total={}ms sessionId={}",
-                tMemoryStart - startedAt, tScreenStart - tMemoryStart,
-                tRagStart - tScreenStart, tRagEnd - tRagStart,
-                tRagEnd - startedAt, dbSessionId);
-        // 排查埋点：prompt 体积（字符数不是 token 数，但能看出历史/RAG 各占多少）
-        int historyChars = 0;
-        for (Message message : messages) {
-            historyChars += message.getText() == null ? 0 : message.getText().length();
-        }
-        log.info("prompt 体积：消息数={} 总字符={} sessionId={}", messages.size(), historyChars, dbSessionId);
-        return new ChatPreparation(userMessageId, messages, screen, startedAt, userMessage);
+        return new ChatPreparation(userMessageId, messages, screen, startedAt, userMessage, sources);
     }
 
     // 上一条用户消息（不含当前这句），用于判断追问是否依赖上文
@@ -360,7 +362,7 @@ public class PsychologicalSupportService {
         if (aiTexts.isEmpty()) {
             return "";
         }
-        String last = aiTexts.get(aiTexts.size() - 1);
+        String last = aiTexts.getLast();
         return last.length() <= maxChars ? last : last.substring(last.length() - maxChars);
     }
 
@@ -378,7 +380,7 @@ public class PsychologicalSupportService {
 
     // 把指令追加到 system 提示词末尾（保持只有一条 system）
     private List<Message> appendDirective(List<Message> messages, String directive) {
-        if (messages.isEmpty() || !(messages.get(0) instanceof SystemMessage system)) {
+        if (messages.isEmpty() || !(messages.getFirst() instanceof SystemMessage system)) {
             return messages;
         }
         messages.set(0, new SystemMessage(system.getText() + directive));
@@ -399,10 +401,10 @@ public class PsychologicalSupportService {
     private String pickCatReply() {
         int size = PromptManage.CAT_REPLIES.size();
         if (size <= 1) {
-            return PromptManage.CAT_REPLIES.get(0);
+            return PromptManage.CAT_REPLIES.getFirst();
         }
         if (ThreadLocalRandom.current().nextInt(100) < CAT_EGG_RATE) {
-            return PromptManage.CAT_REPLIES.get(0);
+            return PromptManage.CAT_REPLIES.getFirst();
         }
         // 在 size-1 里抽，再映射着跳过上一条，保证均匀且不连续重复
         int index = 1 + ThreadLocalRandom.current().nextInt(size - 1);

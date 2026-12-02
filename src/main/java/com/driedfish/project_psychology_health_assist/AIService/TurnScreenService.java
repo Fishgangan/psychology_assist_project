@@ -96,26 +96,13 @@ public class TurnScreenService {
             long cost = System.currentTimeMillis() - t0;
             String content = response == null || response.getResult() == null
                     ? null : response.getResult().getOutput().getText();
-            // 排查埋点：确认请求真的打到了 yml 里配置的供应商与模型
-            if (response != null && response.getMetadata() != null) {
-                log.info("screen 实际模型={} finishReason={}",
-                        response.getMetadata().getModel(),
-                        response.getResult() == null ? "null" : response.getResult().getMetadata().getFinishReason());
-            }
-            // 排查埋点：前置判定的耗时与 token 用量（稳定后删除）
-            if (response != null && response.getMetadata() != null
+            // 耗时与用量走 debug：稳定后默认不输出，排查时调 logging.level 即可
+            if (log.isDebugEnabled() && response != null && response.getMetadata() != null
                     && response.getMetadata().getUsage() != null) {
-                log.info("screen 用量：耗时={}ms promptTokens={} completionTokens={}",
+                log.debug("screen 用量：耗时={}ms promptTokens={} completionTokens={}",
                         cost,
                         response.getMetadata().getUsage().getPromptTokens(),
                         response.getMetadata().getUsage().getCompletionTokens());
-            } else {
-                log.info("screen 用量：耗时={}ms（无 usage 信息）", cost);
-            }
-            // 看模型到底写了多长：带解释/缩进会明显变长
-            if (content != null) {
-                log.info("screen 原始输出 {} 字：{}", content.length(),
-                        content.length() > 160 ? content.substring(0, 160) + "..." : content);
             }
             TurnScreen parsed = parse(content, userMessage);
             if (parsed != null) {

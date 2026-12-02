@@ -1,11 +1,13 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { API_BASE, ApiError, tokenStorage } from './http'
-import type { ApiResult } from '../types/api'
+import type { ApiResult, MessageSource } from '../types/api'
 
 export interface ChatStreamHandlers {
   onDelta: (text: string) => void
   onDone: () => void
   onError: (error: Error) => void
+  // 引用溯源：正文结束后、done 之前到达
+  onSources?: (sources: MessageSource[]) => void
 }
 
 /**
@@ -50,6 +52,15 @@ export function streamChat(
       throw new ApiError(String(response.status), `连接失败（${response.status}）`)
     },
     onmessage(event) {
+      // sources 在 done 之前到达，单独交给上层暂存
+      if (event.event === 'sources') {
+        if (!event.data) return
+        const sources = JSON.parse(event.data) as ApiResult<MessageSource[]>
+        if (sources.code === '200' && sources.data) {
+          handlers.onSources?.(sources.data)
+        }
+        return
+      }
       if (event.event === 'done') {
         receivedDone = true
         finish()
