@@ -62,7 +62,11 @@ public class RagIngestionService {
             Resource[] resources = resolver.getResources(pattern);
             Arrays.sort(resources, Comparator.comparing(r -> String.valueOf(r.getFilename())));
             for (Resource resource : resources) {
-                String text = new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                // 用 try-with-resources 关流：类路径资源也是文件句柄，启动时 18 个不关还没事，语料多了会耗 fd
+                String text;
+                try (var in = resource.getInputStream()) {
+                    text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
                 Map<String, Object> metadata = new LinkedHashMap<>();
                 metadata.put("source", resource.getFilename());
                 List<Document> chunks = chunker.split(text, metadata);

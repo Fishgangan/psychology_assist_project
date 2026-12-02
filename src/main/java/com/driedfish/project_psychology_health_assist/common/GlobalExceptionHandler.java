@@ -5,17 +5,13 @@ import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.catalina.connector.ClientAbortException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
-import reactor.core.Exceptions;
 
 import java.io.IOException;
-import java.net.SocketException;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
@@ -54,7 +50,8 @@ public class GlobalExceptionHandler {
             return Result.error(e.getCode(),e.getMessage(), null);
         }
     }
-    //IO异常处理
+    //IO异常处理：断连在本项目里表现为 IOException（servlet 输出流写失败），
+    //响应已提交时不再尝试写 body，只记 debug——这是唯一需要处理的断连路径
     @ExceptionHandler(IOException.class)
     public void handleIOException(HttpServletResponse response, HttpServletRequest request, IOException e){
         // 响应已提交（多为客户端断连）：只在不影响业务的地方记 debug

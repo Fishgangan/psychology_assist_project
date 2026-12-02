@@ -72,9 +72,8 @@ public class PsychologicalChatController {
                         .event("done")
                         .data("{}")
                         .build()))
-                //ai中途处理异常
+                //ai中途处理异常：Service 已经打过带栈的 error，这里只负责给前端一个 error 事件
                 .onErrorResume(error->{
-                    log.error("ai中途处理异常",error);
                     return Flux.just(ServerSentEvent.<String>builder()
                         .event("error")
                         .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR)))

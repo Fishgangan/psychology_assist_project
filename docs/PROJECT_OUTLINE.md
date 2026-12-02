@@ -216,9 +216,11 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 │   ├── SessionOwnerAspect.java          # 会话归属校验切面
 │   └── AdminRequireAspect.java          # 管理员校验切面
 ├── config/
-│   ├── ChatClientConfig.java            # 定义 chat / emotionTag / emotionComplete 三个 ChatClient
+│   ├── ChatClientConfig.java            # chat / emotionTag / emotionComplete / memoryCompact / turnScreen 五个 ChatClient
+│   ├── StartupWarmupRunner.java         # 启动预热：虚拟线程并行空跑 screen + 主对话
 │   ├── JwtConfig.java                   # JWT 密钥等配置
 │   ├── MybatisPlusConfig.java           # MyBatis-Plus 配置
+│   ├── WebConfig.java                   # /uploads/** 静态资源映射
 │   └── SecurityConfig.java              # Spring Security 过滤链
 ├── controller/
 │   ├── PsychologicalChatController.java # 心理对话接口（含 SSE）
@@ -529,7 +531,7 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 14. `riskLevel` 与 `riskDescription` 同源：统一由 `RiskLevel` 枚举产出（不再使用模型原值）
 15. 记忆分层：`ConversationMemoryStore`（双 key）+ `ChatContextAssembler`（摘要进 system）+ `MemoryCompactor`（增量压缩）+ `ConversationMemoryService`（门面）；摘要双写 MySQL 真源，Redis 缺失时回落
 16. 记忆接线：`chat` 通道移除 advisor 与 defaultSystem，链路改为 `prepare → messages → record → compact`，全部跑在 `boundedElastic` 上
-17. RAG 语料分层：WHO 中文实况报道 8 篇 + 教育部纲要 + 心理健康素养十条 + 12356 热线，入库约 132 块（来源与许可见 `docs/RAG_SOURCES.md`）
+17. RAG 语料分层：WHO 中文实况报道 + 教育部纲要 + 心理健康素养十条 + 12356 热线 + 议题语料，**入库 187 块**（来源与许可见 `docs/RAG_SOURCES.md`）
 18. RAG 切块与入库：`DocumentChunker` 接口 + 标题切块/问答切块两种实现；固定 id（`source#序号`）实现幂等，重启不再重复灌库
 19. RAG 基线：`docs/rag-baseline.md` 记录检索命中、score、promptTokens，作为后续增强的对比基准
 20. 回合前置判定：`TurnScreenService` 一次小模型调用产出 `{risk, needKnowledge, searchQuery}`；
@@ -648,8 +650,10 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
   · 原因：A/B 实测中问答语料对口语问题过于敏感，会把权威小节挤出 top1（用例 13 第 2 题）
   · 分工：`RerankService` 管「组内排序」，`selectByPriority` 管「组间权重」
 
-**3c 引用溯源（⏳ 下一步，P-M7）**
-- 检索结果带 `title` / `source` / `score`，回答里用 `[1][2]` 标注，前端气泡下方列出出处
+**3c 引用溯源（✅ 已完成，M7）**
+- 流式在正文后推 `event: sources`（标题 / 来源 / 章节），前端在气泡下方列出「参考」
+- 只给标题与章节、**不给原文片段**：避免用户把参考资料当诊断依据
+- 未命中或 RAG 降级时不推送，前端不显示
 - 目的：让"这句是从哪来的"可验证，也是心理类产品的可信度底线
 
 **3d 多路召回（向量 + 关键词，⏳ P-M8）**
@@ -746,6 +750,11 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
     · 例：`regenerate` 重新生成时，`userMessage` 以库里最后一轮用户消息为准（请求体只用于日志比对），
       否则会出现"库里记 A、实际答 B"的记忆污染；
     · 判断标准：这个字段如果被改成任意值，服务端会不会做一件它不该做的事？
+18. **`ORDER BY` + 分页时，排序列必须唯一**：
+    · `created_at` / `started_at` 是秒级，批量写入（注册、重新生成连插两条）时会同秒并列，
+      MySQL 对并列行的返回顺序不保证稳定 → 翻页可能重复或漏行；
+    · 规则：加自增 `id` 做次级排序（`orderByDesc(time).orderByDesc(id)`），或直接用 `id`；
+    · 例外：`limit 1` 取单条时，用 `orderByDesc(id)` 最稳。
 
 ### 10.3 记忆层约定（M3 定稿）
 
@@ -797,11 +806,16 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 
 ## 11. 已知问题 / TODO
 
+> 最后两轮（2026-12-02 九轮复查）新增的遗留项集中在文末，按「安全 / 一致性 / 性能 / 测试」分组。
+
+### 11.1 功能与实现
+
 - [x] ~~`riskDescription` 与 `riskLevel` 一致性~~：已改为 `RiskLevel.fromCode(...)` 统一产出 `code` + `description`，模型原值被丢弃。
 - [x] ~~README "未来演进" 把已落地的 RAG、RedisChatMemory 标为未来~~：README 已更新。
 - [ ] 情绪模型暂用 `qwen3.8-flash`，后续评估切换。
-- [ ] `application.yml` 中 Redis 无密码（`spring.data.redis` 与 `vectorstore.redis.uri`），需补密码或安全组限制。
-- [ ] `logging.level.ConsultationMessageMapper: debug` 仅用于本地调试，上线前需关闭。
+- [x] ~~yml 里 Redis 无密码~~：`spring.data.redis.password` 已改为必填（`${REDIS_PASSWORD}`，无默认值）；
+  失效的 `spring.ai.vectorstore.redis` 配置块（硬编码 IP + `initialize-schema: true`）已删除。
+- [x] ~~`logging.level.ConsultationMessageMapper: debug`~~：已注释；advisor 的 `SimpleLoggerAdvisor` 也一直处于注释状态。
 - [ ] 情绪分析为流结束后异步执行，客户端断连（CANCEL）时不触发，属预期行为。
 - [ ] 仓库未提供 Maven Wrapper（`mvnw` / `mvnw.cmd`），需本机安装 Maven 3.9+ 后执行 `mvn clean spring-boot:run`，或后续补 wrapper。
 - [x] ~~记忆层接线~~：已完成——`chat` 去掉 advisor 与 `defaultSystem`；`prepare` 移到归属校验之后并在 `boundedElastic` 上执行；流结束后在同一个 Mono 内完成 record → AI 落库 → 情绪分析 → 压缩。
@@ -818,11 +832,13 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
   期间不吐 token）。产品侧接受 5~8s，靠前端占位消化；详见 [`screen-baseline.md`](screen-baseline.md) §已知结论 6/7。
 - [x] ~~前置判定模型的"质量 vs 速度"~~：已定稿——主对话保 `qwen4-max`（首字 5s 可接受，共情明显更好），
   前置判定用硅基 `Qwen2.5-14B`（1~1.5s）。对比数据见 `screen-baseline.md`。
-- [ ] 14B 加反例后是否稳定判 `risk=0 / none`（复测中）
+- [x] ~~14B 加反例后是否稳定判 `risk=0 / none`~~：已加「知识提问 → risk 0」反例，实测稳定。
 - [ ] RAG 检索偶发 `Connection reset by peer`：已加 2s 超时 + 一次重试（根因是云 NAT 掐半开连接），
   日志与排查步骤见 `学习笔记.md §14.7-8`。
-- [x] ~~启动预热~~：`StartupWarmupRunner` 启动后异步空跑一次 screen 与一次主对话（失败只告警，不阻塞就绪）。
-- [ ] 断连不保存半截回复（已定稿）：`doOnComplete` 不执行即可，前端补"回复已中断"提示。
+- [x] ~~启动预热~~：`StartupWarmupRunner` 启动后异步空跑一次 screen 与一次主对话（失败只告警，不阻塞就绪）；
+  已改用虚拟线程，避免 2 核机器上 `commonPool` 退化为串行。
+- [x] ~~断连不保存半截回复~~：`doOnComplete` 不执行即可；前端收到 `cancel`/未收到 `done` 时保留半句并提示
+  「回复被中断，可重新生成」。
 - [x] ~~**重新生成 = 撤销上一轮**~~：已完成——`regenerate` 标记 → 不重复存用户消息 → 删尾条 AI 消息 →
   记忆尾部弹掉一轮 → 重新生成；已压缩进摘要的轮次拒绝（7012）；请求体文本与库不一致时以库为准并告警。
 - [x] ~~**M7 引用溯源**~~：已完成——`sources` 事件 + 前端「参考」列表；只给标题与章节，不给原文片段。
@@ -839,6 +855,38 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 
 > 运维相关内容（Redis 容器参数、持久化验证、故障速查、上线 nginx 配置）见 [`docs/DEPLOY.md`](DEPLOY.md)。
 - [ ] `MemoryTextTruncator` 重构：现在是手写字符循环 + 魔数（`/2`、把 `.` 当句末），计划改成正则切句并按字符预算取头尾。
+
+### 11.2 九轮复查遗留（2026-12-02）
+
+> 复查修了 13 处，这里只记「知道但不改」的，每项都写了理由——**知道边界在哪比全修重要**。
+
+**安全**
+
+- [ ] Redis `6379` / RedisInsight `8001` 映射到 `0.0.0.0`，公网可直连。
+      **正确做法是云控制台的安全组限制来源 IP**，不是改 compose（本地开发还要连）。
+- [ ] 未配 `authenticationEntryPoint`：未认证请求返回 **403 + `A0300`** 而非标准 401。
+      前端能处理（`A0300` 在失效集合里），但语义不严谨；改要联动前端 401 分支。
+- [ ] 登录无失败次数限制：可用 Redis 计数器 + 滑动窗口做「5 次锁 5 分钟」。
+- [ ] 修改密码只失效**当前** token：其他设备的登录仍有效。全端下线需引入用户级 token 版本号。
+- [ ] 注册的用户名/邮箱唯一性靠「先查后插」，并发下有竞态；依赖数据库唯一索引兜底。
+- [ ] 登录查询是 `username = X OR email = X`，理论可能命中两个用户（某人邮箱等于他人用户名）导致
+      `TooManyResultsException`；概率极低。
+
+**数据一致性**
+
+- [ ] chunk id 用文件名（`depression.md#0`）：**两个子目录放同名文件会互相覆盖且无报错**。
+      以后加语料若出现重名，需把 `source` 改成相对路径（`who/depression.md`）并全量重灌。
+- [ ] `getMessages` 直接返回 `ConsultationMessage` 实体，会把 `aiModel` 等内部字段带给前端（非安全问题）。
+
+**性能**
+
+- [ ] 每个请求 1 次 Redis（黑名单 `hasKey`）+ 1 次 MySQL（用户状态）。当前低并发可接受；
+      加本地缓存会引入「禁用用户延迟生效」的新矛盾，暂不做。
+
+**测试**
+
+- [ ] `rollbackLastTurn`（重新生成回滚）、SSE 全链路、并发压缩都没有自动化测试。
+      这些依赖 5+ 个 bean，单测会变成 mock 大杂烩，应改用 `@SpringBootTest` + 真 MySQL/Redis 做集成测试（并入 M14）。
 
 ---
 

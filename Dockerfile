@@ -22,4 +22,6 @@ RUN mkdir -p /app/uploads
 COPY --from=build /build/target/*.jar app.jar
 
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70", "-jar", "/app/app.jar"]
+# 堆上限按容器内存的 55%：这台机器还要跑 mysql + redis + nginx，
+# 70% 时 JVM 能吃到 2.8G，系统内存吃紧会先杀 mysql（OOM Killer 挑最大的）
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=55", "-jar", "/app/app.jar"]

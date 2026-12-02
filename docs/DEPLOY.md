@@ -144,7 +144,7 @@ sudo docker exec -it redis-stack redis-cli FT.DROPINDEX spring-ai-index DD
 
 ```
 向量索引已创建：spring-ai-index（维度 1024，前缀 embedding:）
-RAG 数据加载完成：入库 133 块
+RAG 入库完成：187 块
 ```
 
 ### 2.4 什么会丢、什么不会
@@ -249,6 +249,20 @@ docker compose -f deploy/docker-compose.yml up -d --build backend web
 - redis 复用了原来的 `redis-data` 卷，索引和向量都还在；
 - 上线后建议把 compose 里 `6379` / `8001` 的 `ports` 删掉（只让内网访问）；
 - 想上域名 + HTTPS：在前面再加一层 nginx 或 Caddy，`reverse_proxy 127.0.0.1:80` 即可。
+
+### 3.8 部署加固（2026-12-02）
+
+| 项 | 现状 | 说明 |
+|---|---|---|
+| Redis 镜像 | `redis/redis-stack@sha256:5d51...` | 该镜像**只有 `latest` 一个 tag**，没有可读版本号，只能用 digest 锁死（对应 Redis 7.4.7）。换版本时换 digest，不要改回 `latest` |
+| backend 健康检查 | `bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'` | JRE 镜像里没有 curl/wget，只能探端口。`start_period: 60s` 给语料入库留时间 |
+| web 依赖关系 | `depends_on: - backend` | 暂不用 `condition: service_healthy`：健康检查本身出问题时会把 web 卡死。确认 `docker ps` 里 backend 显示 `(healthy)` 后再切换 |
+| JVM 堆上限 | `-XX:MaxRAMPercentage=55` | 4G 机器上堆上限约 2.2G。原来 70%（约 2.8G）会和 mysql/redis 抢内存，OOM Killer 通常先杀 mysql |
+| 失效配置 | 已删 `spring.ai.vectorstore.redis` | 里面是硬编码 IP + `initialize-schema: true`；`VectorStore` 由 `RagConfig` 手动装配，这段从未生效，但留着会误导 |
+
+**未做但需要你知道的**：`6379` / `8001` 仍映射到 `0.0.0.0`，公网可直连。
+正确做法是**在云控制台的安全组限制来源 IP**（本地开发要连，所以不能简单改成 `127.0.0.1`）。
+RedisInsight（8001）尤其危险：它可能没有认证，等于把整个 Redis 的读写界面挂在公网上。
 
 ---
 

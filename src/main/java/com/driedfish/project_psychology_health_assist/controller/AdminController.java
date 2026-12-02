@@ -2,7 +2,6 @@ package com.driedfish.project_psychology_health_assist.controller;
 
 import com.driedfish.project_psychology_health_assist.annotation.RequireAdmin;
 import com.driedfish.project_psychology_health_assist.common.DTO.command.UserStatusCommandDTO;
-import com.driedfish.project_psychology_health_assist.common.DTO.response.AdminSessionDetailDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.AdminSessionPageDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.AdminUserPageDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.RiskStatsDTO;

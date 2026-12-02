@@ -132,14 +132,21 @@ public class TurnScreenService {
             int risk = Math.max(0, Math.min(2, screen.risk()));
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
-            boolean isCat = screen.isCat() != null && screen.isCat()
-                    && userMessage.strip().length() >= MIN_CAT_CHARS;
+            boolean isCat = allowCat(userMessage, screen.isCat());
             return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query,
                     screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), isCat);
         } catch (Exception e) {
             log.warn("前置判定 JSON 解析失败：{}", content);
             return null;
         }
+    }
+
+    // 模型说"乱码"也要够长才算：短句、标点、"在吗"根本没有看不懂的余地，直接否决。
+    // 包级可见：这条规则值得单独测，别让它被后来的 prompt 调整悄悄改掉。
+    boolean allowCat(String userMessage, Boolean modelSaysCat) {
+        return Boolean.TRUE.equals(modelSaysCat)
+                && userMessage != null
+                && userMessage.strip().length() >= MIN_CAT_CHARS;
     }
 
     // 小模型偶尔把字符串值写成裸标识符（"riskSubject":none），补上引号再解析。

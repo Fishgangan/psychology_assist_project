@@ -22,7 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 检索编排测试：召回 → rerank → 拼上下文，全部用 mock
+// 检索编排测试：召回 → rerank → 拼上下文 + 出处，全部用 mock
 @ExtendWith(MockitoExtension.class)
 class RagContextServiceTest {
 
@@ -82,7 +82,7 @@ class RagContextServiceTest {
     }
 
     @Test
-    @DisplayName("正常链路：rerank 结果被拼成参考资料")
+    @DisplayName("正常链路：rerank 结果被拼成参考资料，并带上出处")
     void 拼装参考资料() {
         List<Document> recalled = List.of(
                 new Document("d0", "文档0", Map.of()), new Document("d1", "文档1", Map.of()));
@@ -90,13 +90,42 @@ class RagContextServiceTest {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(recalled);
         when(rerankService.rerank(any(), any())).thenReturn(reranked);
 
-        String context = service.buildContext("失眠", "失眠");
+        RagContextService.RagResult result = service.buildContext("失眠", "失眠");
 
-        assertNotNull(context);
+        assertNotNull(result);
+        String context = result.context();
         assertTrue(context.contains("文档1"));
         // 资料仍拼在 user 消息里，但用标签包住，并要求不复述、不提"资料"这类词
         assertTrue(context.contains("<retrieved_context>"));
         assertTrue(context.contains("禁止逐字复述"));
+        // 出处与注入内容一一对应（M7）
+        assertEquals(1, result.sources().size());
+        assertEquals("d1", result.sources().getFirst().source());
+    }
+
+    @Test
+    @DisplayName("出处优先取 metadata，缺失时用 id 前缀兜底")
+    void 出处metadata缺失用id兜底() {
+        Document withMeta = new Document("who/depression.md#2", "WHO 文档",
+                Map.of("source", "who/depression.md", "title", "抑郁障碍", "section", "常见症状"));
+        Document withoutMeta = new Document("psychology_data.txt#1", "问答语料", Map.of());
+        when(vectorStore.similaritySearch(any(SearchRequest.class)))
+                .thenReturn(List.of(withMeta, withoutMeta));
+        when(rerankService.rerank(any(), any())).thenReturn(List.of(withMeta, withoutMeta));
+
+        RagContextService.RagResult result = service.buildContext("抑郁", "抑郁");
+
+        assertNotNull(result);
+        assertEquals(2, result.sources().size());
+        RagContextService.SourceRef first = result.sources().getFirst();
+        assertEquals("抑郁障碍", first.title());
+        assertEquals("who/depression.md", first.source());
+        assertEquals("常见症状", first.section());
+        RagContextService.SourceRef second = result.sources().get(1);
+        // metadata 全缺：来源退回 id 前缀，标题退回来源，章节为空串（不能是 null）
+        assertEquals("psychology_data.txt", second.source());
+        assertEquals("psychology_data.txt", second.title());
+        assertEquals("", second.section());
     }
 
     @Test
@@ -126,9 +155,10 @@ class RagContextServiceTest {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa1, who, qa2));
         when(rerankService.rerank(any(), any())).thenReturn(List.of(qa1, who, qa2));
 
-        String context = service.buildContext("失眠", "失眠");
+        RagContextService.RagResult result = service.buildContext("失眠", "失眠");
 
-        assertNotNull(context);
+        assertNotNull(result);
+        String context = result.context();
         // WHO 应排在第一段，问答语料补在后面
         assertTrue(context.indexOf("WHO权威文档") < context.indexOf("问答语料1"),
                 "权威文档应排在问答语料之前");
@@ -142,9 +172,10 @@ class RagContextServiceTest {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa, who));
         when(rerankService.rerank(any(), any())).thenReturn(List.of(qa, who));
 
-        String context = service.buildContext("失眠", "失眠");
+        RagContextService.RagResult result = service.buildContext("失眠", "失眠");
 
-        assertNotNull(context);
+        assertNotNull(result);
+        String context = result.context();
         assertTrue(context.indexOf("WHO权威文档") < context.indexOf("问答语料"),
                 "id 兜底也要能识别出问答语料");
     }
@@ -156,10 +187,10 @@ class RagContextServiceTest {
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(qa));
         when(rerankService.rerank(any(), any())).thenReturn(List.of(qa));
 
-        String context = service.buildContext("失眠", "失眠");
+        RagContextService.RagResult result = service.buildContext("失眠", "失眠");
 
-        assertNotNull(context);
-        assertTrue(context.contains("问答语料1"));
+        assertNotNull(result);
+        assertTrue(result.context().contains("问答语料1"));
     }
 
     @Test

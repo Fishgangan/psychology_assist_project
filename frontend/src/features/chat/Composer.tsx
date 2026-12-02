@@ -35,6 +35,8 @@ export default function Composer({ value, disabled, onChange, onSubmit }: Props)
           className="max-h-40 min-h-[44px] flex-1 resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400 disabled:bg-slate-50"
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
+            // 输入法组合中（拼音还没上屏）按 Enter 是选词，不能当成发送
+            if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               onSubmit()

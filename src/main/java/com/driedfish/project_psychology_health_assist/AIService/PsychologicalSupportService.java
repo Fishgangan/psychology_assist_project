@@ -155,7 +155,7 @@ public class PsychologicalSupportService {
                     userMessageId = consultationMessageService.saveUserMessage(dbSessionId, userMessage).getId();
                 }
             }
-            //准备对话记录,判断前置意图（耗时统计在方法内打印）
+            //准备对话记录,判断前置意图
             return prepareChatPreparation(conversationId, dbSessionId, userMessageId, effectiveUserMessage, startedAt);
         })
             .subscribeOn(Schedulers.boundedElastic())
@@ -202,7 +202,7 @@ public class PsychologicalSupportService {
                                                 System.currentTimeMillis() - chatPreparation.startedAt(), sessionId);
                                     }
                                 })
-                                // 断连验证用：真被取消时会走到这里
+                                // 流正常结束：落库、情绪分析、记忆压缩都在这里异步执行
                                 .doOnComplete(()->{
                                     String completeRes=aiResponse.toString();
                                     Usage usage = usageRef.get();
@@ -230,7 +230,7 @@ public class PsychologicalSupportService {
                                         }
                                         ).subscribeOn(Schedulers.boundedElastic())
                                                 .doOnError(error->{
-                                                    log.error("保存AI助手消息到Message表失败",error);
+                                                    log.error("流结束后处理失败（落库/情绪分析/压缩）",error);
                                                 })
                                                 .subscribe();
 

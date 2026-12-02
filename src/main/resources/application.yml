@@ -38,10 +38,6 @@ spring:
           model: BAAI/bge-m3
         api-key: ${SILICONFLOW_API_KEY}
         base-url: https://api.siliconflow.cn
-    vectorstore:
-      redis:
-        uri: redis://49.232.209.73:6379
-        initialize-schema: true
 #服务器配置
 server:
   port: 8080

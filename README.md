@@ -184,6 +184,7 @@ docker compose up -d --build
 | [docs/PROJECT_OUTLINE.md](docs/PROJECT_OUTLINE.md) | 架构、数据模型、规则与决策记录 |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 部署与运维、故障速查 |
 | [docs/rag-baseline.md](docs/rag-baseline.md) | 检索基线用例与 A/B 数据 |
+| [docs/screen-baseline.md](docs/screen-baseline.md) | 前置判定基线与模型对比（含首字延迟拆解） |
 | [docs/RAG_SOURCES.md](docs/RAG_SOURCES.md) | 语料来源与许可 |
 | [docs/COMMUNITY.md](docs/COMMUNITY.md) | 匿名社区设计草案（未实现） |
 | [docs/CODE_STYLE.md](docs/CODE_STYLE.md) | 个人代码规范 |
@@ -193,7 +194,9 @@ docker compose up -d --build
 - 没有真实用户数据，效果验证靠人工构造用例与 A/B 表；
 - Redis 只是加速层，JWT 黑名单丢失会导致已登出 token 短暂复活；
 - 上传的头像存本地磁盘，容器重建需依赖 volume；
-- 无 HTTPS / 域名（当前用 IP 访问）。
+- 无 HTTPS / 域名（当前用 IP 访问）；
+- 首字延迟 4~6 秒：**主要由 provider 排队与主模型"思考"决定**，应用侧已优化到架构地板（见 `docs/screen-baseline.md`）；
+- Redis `6379` 与 RedisInsight `8001` 映射到公网，需在云控制台用安全组限制来源 IP。
 
 ## 下一步
 

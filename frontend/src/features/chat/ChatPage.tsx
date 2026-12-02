@@ -56,6 +56,8 @@ export default function ChatPage() {
   const lastSentRef = useRef<{ sessionId: string; text: string } | null>(null)
   // 轮询回调里拿最新的会话 id，避免闭包拿到旧值
   const currentIdRef = useRef<string | null>(null)
+  // 情绪轮询的定时器：离开页面要清掉，否则会对着已卸载的组件继续发请求
+  const pollTimerRef = useRef<number | null>(null)
 
   const refreshSessions = useCallback(async (): Promise<void> => {
     try {
@@ -180,12 +182,22 @@ export default function ChatPage() {
         void loadEmotion(id)
         void refreshMessages(id)
         if (attempt < 3) {
-          window.setTimeout(tick, 2000)
+          pollTimerRef.current = window.setTimeout(tick, 2000)
         }
       }
-      window.setTimeout(tick, 1500)
+      pollTimerRef.current = window.setTimeout(tick, 1500)
     },
     [loadEmotion, refreshMessages],
+  )
+
+  // 卸载时清掉轮询定时器
+  useEffect(
+    () => () => {
+      if (pollTimerRef.current) {
+        window.clearTimeout(pollTimerRef.current)
+      }
+    },
+    [],
   )
 
   const runStream = useCallback(

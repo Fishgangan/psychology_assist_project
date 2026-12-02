@@ -65,7 +65,9 @@ public class AdminService {
         if (status != null) {
             queryWrapper.eq(User::getStatus, status);
         }
-        queryWrapper.orderByDesc(User::getCreatedAt);
+        // 同秒注册（如批量导入）时 created_at 并列，用 id 兜底保证分页稳定
+        queryWrapper.orderByDesc(User::getCreatedAt)
+                .orderByDesc(User::getId);
         Page<User> result = userMapper.selectPage(page, queryWrapper);
         List<UserDetailDTO> records = result.getRecords().stream()
                 .map(UserConvert::entityToDetailResponse)
@@ -85,6 +87,10 @@ public class AdminService {
     // 写操作在 service 层再校验一次管理员身份（纵深防御），读接口只靠切面
     public void updateUserStatus(Long userId, Integer status, Long adminUserId) {
         assertAdmin(adminUserId);
+        // 不能禁用自己：管理员把自己禁掉后就没有入口恢复了（只有唯一管理员时尤其致命）
+        if (userId.equals(adminUserId)) {
+            throw new BusinessException(ResultCode.CANNOT_MODIFY_SELF);
+        }
         if (status == null || (status != 0 && status != 1)) {
             throw new BusinessException(ResultCode.PARAM_INVALID);
         }
@@ -143,7 +149,9 @@ public class AdminService {
                         String.valueOf(riskLevel));
             }
         }
+        // 与会话列表一致：最近的在前，同秒用 id 兜底保证分页稳定
         queryWrapper.orderByDesc(ConsultationSession::getStartedAt)
+                .orderByDesc(ConsultationSession::getId)
                 .select(ConsultationSession::getId,
                         ConsultationSession::getUserId,
                         ConsultationSession::getSessionTitle,

@@ -25,6 +25,11 @@ public class SessionOwnerAspect {
     @Before("@annotation(checkSessionOwner)")
     public void checkSessionOwner(JoinPoint joinPoint, CheckSessionOwner checkSessionOwner){
         Object[] args = joinPoint.getArgs();
+        // 注解的下标写错时给业务异常，而不是让调用方看到 ArrayIndexOutOfBounds
+        if (checkSessionOwner.sessionIdIndex() < 0
+                || checkSessionOwner.sessionIdIndex() >= args.length) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
         Object sessionArg = args[checkSessionOwner.sessionIdIndex()];
         String rawSessionId;
         if(sessionArg instanceof String){

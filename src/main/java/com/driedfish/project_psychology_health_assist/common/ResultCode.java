@@ -41,6 +41,8 @@ public enum ResultCode {
     // 重新生成相关
     REGENERATE_NOT_ALLOWED("7012", "这一轮已经写入长期记忆，无法重新生成"),
     NO_AI_MESSAGE_TO_REGENERATE("7013", "没有可以重新生成的回复"),
+    // 管理端自我操作
+    CANNOT_MODIFY_SELF("7014", "不能对自己的账号执行此操作"),
 
 
 

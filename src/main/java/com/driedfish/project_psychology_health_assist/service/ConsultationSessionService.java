@@ -85,7 +85,9 @@ public class ConsultationSessionService {
         //根据用户ID查询会话
         LambdaQueryWrapper<ConsultationSession> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.eq(ConsultationSession::getUserId, userId)
-                .orderByAsc(ConsultationSession::getStartedAt)
+                // 最近的会话排前面；同秒创建时用 id 兜底，避免分页顺序不稳定
+                .orderByDesc(ConsultationSession::getStartedAt)
+                .orderByDesc(ConsultationSession::getId)
                 .select(ConsultationSession::getId,
                         ConsultationSession::getSessionTitle,
                         ConsultationSession::getStartedAt);
@@ -146,8 +148,8 @@ public class ConsultationSessionService {
         checkSessionOwner(sessionIdLong,userId);
         LambdaQueryWrapper<ConsultationMessage> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.eq(ConsultationMessage::getSessionId, sessionIdLong);
-        //根据时间排序(旧的在前)
-        queryWrapper.orderByAsc(ConsultationMessage::getCreatedAt);
+        //根据 id 排序（自增即插入顺序）：created_at 同秒并列时顺序不确定，分页会重复或漏行
+        queryWrapper.orderByAsc(ConsultationMessage::getId);
         Page<ConsultationMessage> resultPage = consultationMessageMapper.selectPage(page, queryWrapper);
         return new StructOutPut.StreamChatMessageList(
                 resultPage.getRecords(),

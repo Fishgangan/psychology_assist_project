@@ -71,6 +71,8 @@ public class UserService {
         //创建用户
         String encodedPassword = passwordEncoder.encode(dto.getPassword());
         User user = UserConvert.registerCommandToEntity(dto, encodedPassword);
+        // 头像只认本站上传路径：外部 URL 会把用户 IP 暴露给第三方（追踪像素），也没必要
+        user.setAvatar(normalizeAvatar(dto.getAvatar()));
         //默认用户类型为普通
         user.setUserType(UserType.USER.getCode());
         //默认用户状态为普通
@@ -94,12 +96,20 @@ public class UserService {
         User user =new User();
         user.setId(userId);
         user.setNickname(dto.getNickname());
-        user.setAvatar(dto.getAvatar());
+        user.setAvatar(normalizeAvatar(dto.getAvatar()));
         user.setGender(dto.getGender());
         user.setBirthday(dto.getBirthday());
         userMapper.updateById(user);
         User updatedUser = userMapper.selectById(userId);
         return UserConvert.entityToDetailResponse(updatedUser);
+    }
+
+    // 头像只接受本站上传目录的路径：允许任意字符串等于允许把 <img src> 指向外部地址
+    private String normalizeAvatar(String avatar) {
+        if (!StringUtils.hasText(avatar)) {
+            return null;
+        }
+        return avatar.startsWith("/uploads/") ? avatar : null;
     }
     //更新用户密码
     public void updatePassword(Long userId, PasswordUpdateDTO dto) {

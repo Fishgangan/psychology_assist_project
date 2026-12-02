@@ -68,7 +68,7 @@ public class ConsultationMessageService {
     public ConsultationMessageResponseDTO getLastMessageBySessionId(Long sessionId) {
         LambdaQueryWrapper<ConsultationMessage> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.eq(ConsultationMessage::getSessionId, sessionId)
-                .orderByDesc(ConsultationMessage::getCreatedAt)
+                .orderByDesc(ConsultationMessage::getId)
                 .last("limit 1");
         ConsultationMessage lastMessage = consultationMessageMapper.selectOne(queryWrapper);
         return lastMessage != null ? MessageConvert.convertToResponseDTO(lastMessage) : null;

@@ -17,7 +17,10 @@ services:
       retries: 12
 
   redis:
-    image: redis/redis-stack:latest
+    # 用 digest 锁定版本（该镜像只有 latest tag，没有可读的版本号）：
+    #   Redis 7.4.7，2026-12-02 从 latest 抓到的快照
+    # 换版本时把下面这串换成新的 digest，别改回 latest——否则哪天 pull 到新版行为不一致
+    image: redis/redis-stack@sha256:5d5154123426693540ea6c1d9e638eae2bf2024879c839db6fcfdd7717e817c7
     container_name: redis-stack
     restart: unless-stopped
     environment:
@@ -55,6 +58,13 @@ services:
     volumes:
       # 头像不能丢，必须挂出来
       - uploads:/app/uploads
+    healthcheck:
+      # JRE 镜像里没有 curl/wget，直接用 bash 探端口：能连上说明 Tomcat 已监听
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   web:
     build:
@@ -63,6 +73,11 @@ services:
     container_name: psy-web
     restart: unless-stopped
     depends_on:
+      # 先用 service_started：会立刻启动，最多几十秒 502（刷新即可）。
+      # 等 docker ps 里 backend 显示 (healthy) 后，可改成
+      #   backend:
+      #     condition: service_healthy
+      # 避免启动瞬间的 502；健康检查本身有问题时也不会把 web 卡死
       - backend
     ports:
       - "80:80"
