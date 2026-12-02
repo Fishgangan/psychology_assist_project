@@ -48,6 +48,8 @@ public class PsychologicalChatController {
     public Flux<ServerSentEvent<String>> streamChat(@Valid @RequestBody ConsultationStreamDTO streamDTO){
         //获取当前用户
         Long userId = SecurityUtils.getUserId();
+        //排查埋点：确认流式接口已经被调用，之后没日志说明没走到这里
+        log.info("[TRACE-controller] 进入流式接口 sessionId={}", streamDTO.getSessionId());
         return psychologicalSupportService.streamPsychologicalChat(streamDTO.getSessionId(),streamDTO.getUserMessage(),userId)
                 .map(fragment->{
                     return ServerSentEvent.<String>builder()
@@ -60,14 +62,16 @@ public class PsychologicalChatController {
                         .build()))
                 //ai中途处理异常
                 .onErrorResume(error->{
-                    //打印异常信息
+                    //排查埋点：能走到这里说明错误是从下游传来、且还没到 advice
+                    log.info("[TRACE-controller] 流式链路异常 type={} msg={}",
+                            error.getClass().getSimpleName(), error.getMessage());
                     log.error("ai中途处理异常",error);
                     return Flux.just(ServerSentEvent.<String>builder()
                         .event("error")
                         .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR)))
-                        .build());})
+                        .build());});
 
-                .delayElements(Duration.ofMillis(50));//添加延迟时间，避免流过快
+
 
 }   
     //删除对话

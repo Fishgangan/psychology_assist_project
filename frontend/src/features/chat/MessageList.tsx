@@ -7,6 +7,27 @@ import type { ChatMessage } from '../../types/api'
 const ASSISTANT_NAME = '小鱼鱼'
 const ASSISTANT_AVATAR = '/xiaoyuyu.png'
 
+// 等待首个 token 的提示：准备阶段要 3~4 秒，给点反馈比空白好
+function ThinkingIndicator() {
+  const [seconds, setSeconds] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  return (
+    <div className="flex items-center gap-2 text-sm text-slate-400">
+      <span>
+        <span className="typing-dot" />
+        <span className="typing-dot" />
+        <span className="typing-dot" />
+      </span>
+      <span>小鱼鱼正在想{seconds >= 3 ? `… ${seconds}s` : '…'}</span>
+    </div>
+  )
+}
+
 interface Props {
   messages: ChatMessage[]
   draft: string
@@ -144,7 +165,7 @@ export default function MessageList({
                   {draft ? (
                     <span className="streaming-caret">{draft}</span>
                   ) : (
-                    <span className="text-slate-400">正在输入…</span>
+                    <ThinkingIndicator />
                   )}
                 </div>
               </div>

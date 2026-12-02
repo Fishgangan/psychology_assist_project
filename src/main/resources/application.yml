@@ -6,7 +6,8 @@ spring:
     password: ${MYSQL_PASSWORD}
   data:
     redis:
-      host: ${REDIS_HOST:49.232.209.73}
+      # 没有默认值：地址配错比启动失败更难查（本地/容器分别注入）
+      host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD}
   servlet:
@@ -29,7 +30,9 @@ spring:
       memoryCompact:
         model: qwen3.8-flash
       turnScreen:
-        model: qwen3.8-flash
+        model: Qwen/Qwen2.5-14B-Instruct
+        base-url: https://api.siliconflow.cn
+        api-key: ${SILICONFLOW_API_KEY}
       embedding:
         options:
           model: BAAI/bge-m3
@@ -58,7 +61,7 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 memory:
-  window: 30
+  window: 20          # 历史条数：30 → 20，配合更短的截断降低首字延迟
   compact:
     threshold: 30
     keep: 10

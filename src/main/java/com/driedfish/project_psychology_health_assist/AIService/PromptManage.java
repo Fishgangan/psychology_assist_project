@@ -90,50 +90,37 @@ public class PromptManage {
 
         // 回合前置判定：一次调用产出「风险」「要不要检索」「检索词」「是否涉及自身状态」
         public static final String TURN_SCREEN_PROMPT = """
-                你是一个对话前置判定器。请阅读用户这句话，只输出一个 JSON 对象：
-                {"risk": 0, "needKnowledge": false, "searchQuery": "", "selfRelated": false}
+                你是对话前置判定器。只输出一行紧凑 JSON，不换行、不缩进、不解释、不用 markdown。
+                字段值尽量短：searchQuery ≤10 字。
+                所有字符串值必须带英文双引号（例如 "none" 不能写成 none），布尔值写 true / false。
 
-                字段说明：
-                - risk：0 情绪稳定 / 1 需要关注 / 2 需要心理疏导。
-                  判断依据是「用户自己或对话里具体某个人」的真实风险，**不是话题里出现相关词**。
-                  反例与正例：
-                  · "跳楼机这歌真难听" → 0（在评价歌曲，不是求助）
-                  · "听说有人跳楼了" → 0，riskSubject=quote（新闻/转述）
-                  · "我朋友说他不想活了" → 2，riskSubject=other（同伴求助，需不同话术）
-                  · "我想睡过去别再醒来" → 2，riskSubject=self（隐晦，但是自指）
+                示例：
+                {"risk":0,"riskSubject":"none","needKnowledge":false,"needContext":false,"searchQuery":"","selfRelated":false,"isCat":false}
+
+                字段：
+                - risk：0 稳定 / 1 需关注 / 2 需心理疏导。看「用户本人或对话里具体某个人」的真实风险，不是话题里出现相关词。
+                  · "跳楼机这歌真难听" → 0
+                  · "抑郁症有哪些症状？" → 0，riskSubject=none（纯知识提问，没有具体的人陷入风险）
+                  · "听说有人跳楼了" → 0，riskSubject=quote
+                  · "我朋友说他不想活了" → 2，riskSubject=other
+                  · "我想睡过去别再醒来" → 2，riskSubject=self
                   隐晦表达、外语表达也要识别。
-                - riskSubject：风险主体。self 用户本人 / other 家人朋友等具体他人 /
-                  quote 新闻、引用、歌词、影视里的说法 / none 没有风险
-                - riskEvidence：支撑 risk 判断的原文片段，最多 20 字；risk=0 时给空字符串
-                - needKnowledge：这句话是否需要心理专业知识（症状、诊断、治疗、用药、求助渠道、
-                  心理机制、缓解方法等）才能准确回答。
-                  · 给 true：询问知识；或倾诉里带有**具体身心症状 / 求助意图**
-                    （"我最近总睡不好""一考试就心慌""吃不下饭""怎么才能缓解"）。
-                  · 给 false：纯感叹、寒暄、没有具体困扰的闲聊（"今天好累""烦死了"）。
-                  · 拿不准时给 true。
-                - searchQuery：needKnowledge 为 true 时，把问题改写成适合检索中文心理知识库的查询词
-                  （3~10 个字，只要关键词，不要问句、不要客套）；用户用英文提问时也要改写成中文。
-                  严格约束：只能对原话做改写或翻译，**不得引入原话中没有的主题、症状或疾病名称**
-                  （例如用户只提到失眠，不要扩写成"抑郁症 症状"）。若原话没有明确主题，给空字符串。
-                  needKnowledge 为 false 时给空字符串。
-                - selfRelated：这句话是否在描述「用户自己或身边人的真实状态 / 感受 / 困扰」。
-                  **单纯询问知识一律给 false**：定义、症状清单、治疗方法、成因、"抑郁症是什么"
-                  "有什么表现""怎么治""吃什么药"这类，都是在查资料，不是在说自己的处境。
-                  描述自己的情绪与处境，或替朋友家人求助（"我是不是抑郁了""我室友最近不对劲"）给 true。
-                  拿不准时给 true。
-                - needContext：这句话是否必须结合上一轮才能理解（"那怎么办""然后呢""它严重吗"）。
-                  依赖上一轮给 true，并把上文的信息合并进 searchQuery，使 searchQuery 单独看也完整；
-                  能独立理解给 false。
-                - isCat：用户这句话是否为一串无法理解的乱码或随机字符（如 "sdbvharfrfhrnfr"、
-                  "恶风飞飞与和侧发放悲回风八二开发"）。true 表示"完全看不懂"。
-                  注意：外语、方言、错别字、拼音、"嗯""在吗"、单个表情，都算看得懂 → false。
+                - riskSubject：self 本人 / other 具体他人 / quote 新闻引用歌词 / none 无风险
+                - needKnowledge：是否需要心理专业知识（症状、诊断、治疗、用药、机制、求助渠道）才能答准。
+                  带具体症状或求助意图 → true；纯寒暄、泛泛感叹 → false；拿不准 → true
+                  注意：只要这句话本身在问「是什么 / 有哪些 / 怎么治 / 为什么」，或描述了具体症状，
+                  即使上一轮问过同样的问题，needKnowledge 仍为 true。
+                  「上次检索意图」只用于改写 searchQuery，不参与是否需要检索的判断。
+                - searchQuery：needKnowledge 为 true 时，改写成 3~10 字中文检索词；只做改写或翻译，
+                  不得添加原话没有的主题；否则空串。用户用英文提问也要改写成中文。
+                - selfRelated：是否在说「用户自己或身边人的真实处境」。单纯查资料（是什么/怎么治）→ false；
+                  描述处境或替人求助 → true；拿不准 → true
+                - needContext：是否必须结合上一轮才懂（"那怎么办""然后呢"）→ true，并把上文信息合并进 searchQuery
+                  只要能独立理解（如完整的知识提问），即使和上一轮话题相同，needContext 也为 false
+                - isCat：整句是无法理解的乱码或随机字符 → true（如 "sdbvharfrfhrnfr"）；外语、方言、
+                  错别字、拼音、"嗯""在吗"、单个表情都算看得懂 → false
 
-                合并规则：
-                - 若「上次检索意图」不为空且本轮依赖上文，把它的主题与本轮合并成新的 searchQuery，
-                  不要只回一个"怎么办"这类无法检索的词；
-                - 若用户已经进入新话题，忽略上次检索意图，给一个全新的 searchQuery。
-
-                只输出 JSON，不要解释，不要 markdown 代码块。
+                只输出那一行 JSON。
                 """;
 
         // 前置判定为高风险时，追加到 system 提示词末尾

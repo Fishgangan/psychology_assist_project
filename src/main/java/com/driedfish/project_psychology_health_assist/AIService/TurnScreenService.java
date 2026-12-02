@@ -5,6 +5,8 @@ import com.driedfish.project_psychology_health_assist.rag.RagGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -35,7 +37,6 @@ public class TurnScreenService {
                              String searchQuery,
                              boolean selfRelated,
                              RiskSubject riskSubject,
-                             String riskEvidence,
                              boolean isCat) {
     }
 
@@ -60,7 +61,6 @@ public class TurnScreenService {
                      String searchQuery,
                      boolean selfRelated,
                      String riskSubject,
-                     String riskEvidence,
                      Boolean isCat) {
     }
 
@@ -82,10 +82,37 @@ public class TurnScreenService {
                 + "\n\n上一轮 AI 回复尾部（可能为空）：\n" + context.lastAiTail()
                 + "\n\n本轮用户：\n" + userMessage;
         try {
-            String content = turnScreenClient.prompt()
+            long t0 = System.currentTimeMillis();
+            ChatResponse response = turnScreenClient.prompt()
                     .user(PromptManage.TURN_SCREEN_PROMPT + "\n" + input)
+                    // 判定结果只是个小 JSON，限制输出避免模型啰嗦（之前实测 324 个 completion token）
+                    .options(OpenAiChatOptions.builder().maxTokens(220).build())
                     .call()
-                    .content();
+                    .chatResponse();
+            long cost = System.currentTimeMillis() - t0;
+            String content = response == null || response.getResult() == null
+                    ? null : response.getResult().getOutput().getText();
+            // 排查埋点：确认请求真的打到了 yml 里配置的供应商与模型
+            if (response != null && response.getMetadata() != null) {
+                log.info("screen 实际模型={} finishReason={}",
+                        response.getMetadata().getModel(),
+                        response.getResult() == null ? "null" : response.getResult().getMetadata().getFinishReason());
+            }
+            // 排查埋点：前置判定的耗时与 token 用量（稳定后删除）
+            if (response != null && response.getMetadata() != null
+                    && response.getMetadata().getUsage() != null) {
+                log.info("screen 用量：耗时={}ms promptTokens={} completionTokens={}",
+                        cost,
+                        response.getMetadata().getUsage().getPromptTokens(),
+                        response.getMetadata().getUsage().getCompletionTokens());
+            } else {
+                log.info("screen 用量：耗时={}ms（无 usage 信息）", cost);
+            }
+            // 看模型到底写了多长：带解释/缩进会明显变长
+            if (content != null) {
+                log.info("screen 原始输出 {} 字：{}", content.length(),
+                        content.length() > 160 ? content.substring(0, 160) + "..." : content);
+            }
             TurnScreen parsed = parse(content, userMessage);
             if (parsed != null) {
                 return parsed;
@@ -95,7 +122,7 @@ public class TurnScreenService {
         }
         // 回落：不做风险判断（词表误报太多，已删除），系统提示词里的危机红线仍在；检索词用原话
         return new TurnScreen(0, ragGate.shouldRetrieve(userMessage),
-                false, userMessage, true, RiskSubject.NONE, "", false);
+                false, userMessage, true, RiskSubject.NONE, false);
     }
 
     private TurnScreen parse(String content, String userMessage) {
@@ -108,18 +135,24 @@ public class TurnScreenService {
             return null;
         }
         try {
-            RawScreen screen = objectMapper.readValue(content.substring(start, end + 1), RawScreen.class);
+            String json = content.substring(start, end + 1);
+            RawScreen screen = objectMapper.readValue(repairJson(json), RawScreen.class);
             // 模型可能给出越界值，收敛到 0~2
             int risk = Math.max(0, Math.min(2, screen.risk()));
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
-            String evidence = screen.riskEvidence() == null ? "" : StringUtils.truncate(screen.riskEvidence(), 50);
             boolean isCat = screen.isCat() != null && screen.isCat();
             return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query,
-                    screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), evidence, isCat);
+                    screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), isCat);
         } catch (Exception e) {
             log.warn("前置判定 JSON 解析失败：{}", content);
             return null;
         }
+    }
+
+    // 小模型偶尔把字符串值写成裸标识符（"riskSubject":none），补上引号再解析。
+    // 只匹配「冒号后紧跟这几个固定取值」的情况，不会误伤正文里的文字。
+    private String repairJson(String json) {
+        return json.replaceAll("(:\\s*)(none|self|other|quote)(\\s*[,}])", "$1\"$2\"$3");
     }
 }

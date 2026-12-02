@@ -207,7 +207,7 @@ src/main/java/com/driedfish/project_psychology_health_assist/
 │   ├── PromptManage.java                # 所有 Prompt 常量（系统提示词 / 单条情绪 / 会话情绪总结）
 │   ├── PsychologicalSupportService.java # 对话编排：startSession / streamPsychologicalChat / deleteSession
 │   ├── RiskAssessor.java                # 只做「情绪标签 → 风险等级」映射（文本词表已删除）
-│   ├── TurnScreenService.java           # 回合前置判定：risk / riskSubject / riskEvidence / needKnowledge / needContext / searchQuery
+│   ├── TurnScreenService.java           # 回合前置判定：risk / riskSubject / needKnowledge / needContext / searchQuery / isCat
 │   └── StructOutPut.java                # 结构化输出 DTO：StreamChatSession / StreamChatSessionItem / StreamChatSessionList / StreamChatMessageList
 ├── annotation/
 │   ├── CheckSessionOwner.java           # 水平越权校验注解
@@ -461,13 +461,14 @@ emotionTagClient.prompt().user(EMOTION_ANALYSIS_PROMPT + "\n" + userMessage)
 
 ### 7.5 风险分级（模型判定 + 情绪标签兜底）
 
-**当轮（生成前）**：`TurnScreenService` 一次调用产出 `risk / riskSubject / riskEvidence`
+**当轮（生成前）**：`TurnScreenService` 一次调用产出 `risk / riskSubject`
 
 ```
 risk        0/1/2
 riskSubject self 用户本人 / other 身边人 / quote 新闻引用歌词 / none
-riskEvidence 原文片段（≤20 字），用于审计
 ```
+
+> `riskEvidence` 曾用于审计，实测只进日志、无消费方，已删除（省 ~20 输出 token）。
 
 按主体分流话术：
 
@@ -552,7 +553,10 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 
 ---
 
-## 9. 待办路线图（⏳，按顺序）
+## 9. 设计取舍与阶段性记录
+
+> **进度状态以 [PRD §10 路线图](PRD.md) 为唯一来源**，本节只记录“为什么这么做”和实现要点，
+> 不再维护 ✅/⏳ 状态，避免两处冲突。
 
 ### 阶段 1：Redis 记忆总结 / 压缩（✅ 已完成）
 - 实现落在 `AIService/memory`：`Store`（双 key 存取）、`Assembler`（快照 → messages）、`Compactor`（增量压缩）、`Facade`（prepare / record / compactIfNeeded / clear）
@@ -723,6 +727,12 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
     · 一旦出现外部调用方或移动端分离发布，再引入——届时 Controller 的 `@RequestMapping` 抽成常量、
       前端 `API_BASE` 加统一前缀，改两处即可；
     · **破坏性变更必须有替代期**：字段改名时新旧字段并存一个版本，不要直接删。
+15. **内部派发必须放行**：`SecurityConfig` 里 `.dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()`。
+    · 原因：客户端断连后 Tomcat 会内部 forward 到 `/error`，若不放行，过滤器链会再跑一遍鉴权，
+      把一次断连放大成 `AuthorizationDeniedException (403)` 的回声，真错误被淹没；
+    · 这类内部转发**不是新请求**，不该重新鉴权；ASNC 同理（异步派发）。
+16. **SSE 流里的错误不走 `@RestControllerAdvice`**：响应已提交，只能靠流的 `doOnError` / `doOnCancel` / `doFinally` 处理。
+    全局异常处理器只管 Controller 同步抛出的异常，两者别混着排查。
 
 ### 10.3 记忆层约定（M3 定稿）
 
@@ -790,7 +800,19 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
   `org.springframework.ai.chat.client.advisor: DEBUG` 只用于看 prompt，长期开启会刷屏并有开销。
 - [ ] 隐晦危机表达召回：已在 `suicide.md` 补「常见的求助表达」一节（document expansion），待重测；
   若仍不命中，按 M7 方案让 riskLevel=2 时不走 RAG、直接注入干预模板。
-- [x] ~~历史 token 膨胀~~：`ChatContextAssembler` 装配时把历史消息做「头 60% + 尾 40%」截断（AI 300 字 / 用户 300 字），保住 AI 结尾的引导提问；当前问题不截断。
+- [x] ~~历史 token 膨胀~~：`ChatContextAssembler` 装配时把历史消息做「头 60% + 尾 40%」截断（AI 250 字 / 用户 150 字，window 20），保住 AI 结尾的引导提问；当前问题不截断。
+- [ ] 首字延迟受 provider 排队主导：同一份代码实测 4.0s~10.0s（2.5 倍波动），拆解与数据见
+  [`screen-baseline.md`](screen-baseline.md)。应用侧可做的只剩"压注入量"，再降必须换模型档位或提高配额。
+- [x] ~~前置判定模型的"质量 vs 速度"~~：已定稿——主对话保 `qwen4-max`（首字 5s 可接受，共情明显更好），
+  前置判定用硅基 `Qwen2.5-14B`（1~1.5s）。对比数据见 `screen-baseline.md`。
+- [ ] 14B 加反例后是否稳定判 `risk=0 / none`（复测中）
+- [ ] RAG 检索偶发 `Connection reset by peer`：已加 2s 超时 + 一次重试（根因是云 NAT 掐半开连接），
+  日志与排查步骤见 `学习笔记.md §14.7-8`。
+- [x] ~~启动预热~~：`StartupWarmupRunner` 启动后异步空跑一次 screen 与一次主对话（失败只告警，不阻塞就绪）。
+- [ ] 断连不保存半截回复（已定稿）：`doOnComplete` 不执行即可，前端补"回复已中断"提示。
+- [ ] **重新生成 = 撤销上一轮**（已定稿，待实现）：`regenerate` 标记 → 不重复存用户消息 → 删尾条 AI 消息 →
+  `memory.removeLastAi()` → 重新生成；**已压缩进摘要的轮次禁止重新生成**。
+  现状是"前端本地删一条 AI 消息、数据库和 Redis 都没删"，会污染后续上下文。
 - [ ] 用户记忆库（语义记忆）：建 `user_memory` 表 + `UserMemoryService`（双通道抽取 + 按 `fact_key` 覆盖）+ `assemble` 注入【关于你】段落；删除记忆能力归入 M7。详见 §9 阶段 2。
 - [ ] **风险细分信号（M7 一起做）**：`riskLevel` 维持 0/1/2 契约不变，screen 额外输出 `riskSignals`（ideation / plan / intent / means / recentAttempt）；紧急模式（plan/means/attempt）不再追问，直接给 110/120 并要求立刻找身边的人。
 - [ ] **改写收益待评估**：`searchQuery` 由模型自由改写，可能引入原话没有的主题，也可能丢信息

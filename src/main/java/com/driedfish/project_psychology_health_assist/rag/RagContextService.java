@@ -48,8 +48,7 @@ public class RagContextService {
         }
         try {
             // 粗召回多取一些，交给 rerank 挑；topK 小的话 rerank 没得选
-            List<Document> candidates = vectorStore.similaritySearch(
-                    SearchRequest.builder().query(query).topK(recallTopK).build());
+            List<Document> candidates = searchWithRetry(query);
             if (candidates == null || candidates.isEmpty()) {
                 return null;
             }
@@ -77,6 +76,19 @@ public class RagContextService {
             return searchQuery;
         }
         return StringUtils.hasText(userMessage) ? StringUtils.truncate(userMessage.strip(), 100) : "";
+    }
+
+    // 云上连接可能被 NAT 掐成半开，第一次调用会 Connection reset；此时池里那条坏连接已被丢弃，
+    // 重试一次通常就能拿到新连接——比整轮降级成"不注入"划算
+    private List<Document> searchWithRetry(String query) {
+        try {
+            return vectorStore.similaritySearch(
+                    SearchRequest.builder().query(query).topK(recallTopK).build());
+        } catch (Exception e) {
+            log.warn("向量检索失败，重试一次：{}", e.getMessage());
+            return vectorStore.similaritySearch(
+                    SearchRequest.builder().query(query).topK(recallTopK).build());
+        }
     }
 
     // 来源优先级：先取权威文档（WHO / 素养十条等），不够 TOP_N 才用问答语料补。

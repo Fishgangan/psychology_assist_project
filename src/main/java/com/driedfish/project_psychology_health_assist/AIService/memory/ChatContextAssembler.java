@@ -14,11 +14,11 @@ import java.util.List;
 @Component
 public class ChatContextAssembler {
 
-    // 历史 AI 消息截断长度：回复常达 600+ tokens，不截会持续膨胀；500 字能保住中间要点
-    private static final int MAX_HISTORY_AI_CHARS = 500;
+    // 历史 AI 消息截断长度：500 字会让 30 条历史占上千 token，直接推高首字延迟；250 字保住结论和收尾
+    private static final int MAX_HISTORY_AI_CHARS = 250;
 
-    // 历史用户消息截断长度：可能粘贴长文本，但信息密度更高，额度比AI少一点
-    private static final int MAX_HISTORY_USER_CHARS = 300;
+    // 历史用户消息截断长度：信息密度更高，但同样要控制总量
+    private static final int MAX_HISTORY_USER_CHARS = 150;
 
     // 摘要段落的标题，便于模型区分"背景记忆"和"角色设定"
     private static final String SUMMARY_HEADER = "【历史对话摘要】";

@@ -28,8 +28,11 @@ public class RagConfig {
 
     @Bean
     public JedisPooled jedisPooled() {
+        // 加超时：云上连接可能被 NAT 掐成半开，没有超时会一直挂着等
         DefaultJedisClientConfig config = DefaultJedisClientConfig.builder()
                 .password(redisPassword)
+                .connectionTimeoutMillis(2000)
+                .socketTimeoutMillis(2000)
                 .build();
         return new JedisPooled(new HostAndPort(redisHost, redisPort), config);
     }

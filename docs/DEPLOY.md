@@ -12,7 +12,8 @@
 | 变量 | 用途 |
 |---|---|
 | `MYSQL_PASSWORD` | 数据库密码 |
-| `REDIS_PASSWORD` | Redis 密码（`application.yml` 无默认值） |
+| `REDIS_HOST` | Redis 地址（本地与容器不同，必须显式指定） |
+| `REDIS_PASSWORD` | Redis 密码 |
 | `DASHSCOPE_API_KEY` | 对话 / 情绪模型 |
 | `SILICONFLOW_API_KEY` | embedding + rerank |
 | `JWT_SECRET_KEY` | token 签名，建议 32 位以上随机串 |
@@ -25,7 +26,6 @@
 | `MYSQL_PORT` | `3306` | |
 | `MYSQL_DATABASE` | `mental_health_assist` | |
 | `MYSQL_USERNAME` | `root` | |
-| `REDIS_HOST` | `49.232.209.73` | compose 里是 `redis` |
 | `REDIS_PORT` | `6379` | |
 | `UPLOAD_DIR` | `uploads` | 容器里 `/app/uploads`，需挂卷 |
 
@@ -366,6 +366,8 @@ sudo docker compose -f deploy/docker-compose.yml start backend
 | `CONFIG REWRITE` 报 "running without a config file" | 容器启动没给配置文件 | 用 `REDIS_ARGS` 传参，别靠运行时改 |
 | 前端 `Failed to fetch` | dev server 没起 / 后端没起 | 先看 5173 和 8080 是否监听 |
 | RAG 无资料注入 | 索引空 / 检索异常被降级 | 看日志有没有 `rerank 完成`；没有就是检索没走 |
+| 应用日志 `JedisConnectionException: Connection reset by peer` | Redis 侧把半开连接踢了（`client-output-buffer-limit`） | 已加 2s 超时 + 检索重试；偶发一次不影响回答，连续出现再查 `client list` 里的 `omem` |
+| Redis 日志 `scheduled to be closed ASAP for overcoming of output buffer limits` | 客户端不读响应，输出缓冲堆满（多为休眠/换网留下的半开连接） | `redis-cli client list` 找大 `omem` 的连接并 `client kill`；根因在客户端保活，见 `学习笔记.md §14.7-8` |
 | 报 `NOAUTH Authentication required` | 服务器开了密码但本地没配 | 设 `REDIS_PASSWORD` 环境变量后重启应用 |
 | 导入 SQL 报 `ASCII '\0' appeared in the statement` | PowerShell 的 `>` 把输出写成了 UTF-16 | 用 `mysqldump --result-file=dump.sql` 导出，别用 `>` |
 | 导入后中文乱码（如 `閲嶈瘯娆℃暟`） | 导出/导入没有统一 utf8mb4 | 两端都加 `--default-character-set=utf8mb4` |

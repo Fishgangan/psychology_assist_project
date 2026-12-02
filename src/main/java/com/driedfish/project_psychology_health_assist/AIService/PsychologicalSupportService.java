@@ -30,6 +30,7 @@ import reactor.core.scheduler.Schedulers;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ThreadLocalRandom;
 
 
@@ -38,13 +39,11 @@ import java.util.concurrent.ThreadLocalRandom;
 @Slf4j
 @Service
 public class PsychologicalSupportService {
-    // 乱码彩蛋：命中次数超过阈值后，有概率返回 index 0 的彩蛋话术
-    private static final int CAT_EGG_THRESHOLD = 5;
-    private static final int CAT_EGG_RATE = 40;
+    // 乱码彩蛋：命中乱码时，有 10% 概率返回 index 0 的彩蛋话术
+    private static final int CAT_EGG_RATE = 10;
 
     @Value("${spring.ai.open-ai.chat.options.model:qwen3.8-27b}")
     private String currentAiModel;
-    private int catReplyCount = 0;
     private int lastCatIndex = -1;
     private final ChatClient chatClient;
     private final RagContextService ragContextService;
@@ -76,7 +75,8 @@ public class PsychologicalSupportService {
 
     }
     //对话准备记录：一轮对话开始前装配好的全部上下文
-    private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen) {}
+    //startedAt：请求进入时的时间戳，用于统计首字延迟（排查用，稳定后可移除）
+    private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen, long startedAt) {}
 
     //开始会话
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
@@ -108,6 +108,7 @@ public class PsychologicalSupportService {
 
         //用Mono.fromCallable创建响应流 把SQL操作放到Callable中，防止阻塞主线程，导致响应延迟
         return Mono.fromCallable(()->{
+            long startedAt = System.currentTimeMillis();
             //检查会话是否属于当前用户
             consultationSessionService.checkSessionOwner(dbSessionId,userId);
             Long userMessageId = null;
@@ -126,13 +127,14 @@ public class PsychologicalSupportService {
                 //保存用户消息到Message表
                 userMessageId = consultationMessageService.saveUserMessage(dbSessionId, userMessage).getId();
             }
-            //准备对话记录,判断前置意图
-            return prepareChatPreparation(conversationId, dbSessionId, userMessageId, userMessage);
+            //准备对话记录,判断前置意图（耗时统计在方法内打印）
+            return prepareChatPreparation(conversationId, dbSessionId, userMessageId, userMessage, startedAt);
         })
             .subscribeOn(Schedulers.boundedElastic())
                 //用flatMapMany创建响应流
                 .flatMapMany(chatPreparation ->{
                     StringBuilder aiResponse=new StringBuilder();
+                    AtomicInteger tokenCount = new AtomicInteger();
                     // 乱码不走模型：直接用固定话术，省一次主模型调用和检索
                     Flux<String> tokens = chatPreparation.screen().isCat()
                             ? Flux.just(pickCatReply())
@@ -143,7 +145,21 @@ public class PsychologicalSupportService {
                     // 两条路径共用同一套后处理，否则彩蛋那条不会落库、历史里会缺一句
                     return tokens
                             // 处理流式响应
-                                .doOnNext(aiResponse::append)
+                                .doOnNext(fragment -> {
+                                    aiResponse.append(fragment);
+                                    // 断连验证用：第 1 个和每 20 个 token 打一条，看断开后是否还在到达
+                                    int count = tokenCount.incrementAndGet();
+                                    if (count == 1) {
+                                        log.info("首字延迟 {}ms, sessionId={}",
+                                                System.currentTimeMillis() - chatPreparation.startedAt(), sessionId);
+                                    }
+                                    if (count == 1 || count % 20 == 0) {
+                                        log.info("token 到达 #{}, 已累计 {} 字, sessionId={}",
+                                                count, aiResponse.length(), sessionId);
+                                    }
+                                })
+                                // 断连验证用：真被取消时会走到这里
+                                .doOnCancel(() -> log.info("上游收到 cancel：sessionId={}", sessionId))
                                 .doOnComplete(()->{
                                     String completeRes=aiResponse.toString();
                                         //记录本轮 AI 回复（流结束后调用）
@@ -173,19 +189,12 @@ public class PsychologicalSupportService {
 
 
                                 .doOnError(error->{
-                                    if(error instanceof IOException){
-                                        log.info("用户主动断开连接，关闭流");
-                                    }else{
                                         log.error("AI助手调用失败",error);
-                                    }
                                 })
-                            //客户端断连时，关闭流
+                            // 终止信号：CANCEL=客户端断开，ON_ERROR=链路出错，ON_COMPLETE=正常结束
                             .doFinally(signalType->{
-                                if(signalType==SignalType.CANCEL){
-                                    log.info("客户端断连，关闭流");
-                                } else if (signalType== SignalType.ON_COMPLETE) {
-                                    log.info("AI助手调用正常结束。sessionId={}",sessionId);
-                                }
+                                log.info("流终止：signal={} 已生成 {} 字, sessionId={}",
+                                        signalType, aiResponse.length(), sessionId);
                             });
                 }  );
 
@@ -205,8 +214,10 @@ public class PsychologicalSupportService {
 
     // ========================== 以下为私有方法 ==========================
 
-    //聊天前置意图准备
-    private ChatPreparation prepareChatPreparation(String conversationId, Long dbSessionId,Long userMessageId, String userMessage) {
+    //聊天前置意图准备（startedAt 只用于统计耗时，排查完可移除）
+    private ChatPreparation prepareChatPreparation(String conversationId, Long dbSessionId,Long userMessageId,
+                                                   String userMessage, long startedAt) {
+        long tMemoryStart = System.currentTimeMillis();
         List<Message> messages;
         ScreenContext context;
         try {
@@ -222,7 +233,9 @@ public class PsychologicalSupportService {
             messages.add(new UserMessage(userMessage));
             context = ScreenContext.empty();
         }
+        long tScreenStart = System.currentTimeMillis();
         TurnScreen screen = turnScreenService.screen(userMessage, context);
+        long tRagStart = System.currentTimeMillis();
         // 依赖上文的追问也检索：用户问"那怎么办"时最需要具体办法
         boolean needRetrieval = screen.needKnowledge() || screen.needContext();
         String knowledge = null;
@@ -231,6 +244,7 @@ public class PsychologicalSupportService {
             // 覆盖写入：换话题时模型给的是全新检索词，旧的自然被顶掉
             ragIntentStore.save(conversationId, screen.searchQuery());
         }
+        long tRagEnd = System.currentTimeMillis();
         // 按"谁有风险"分流话术：本人→危机干预，他人→同伴求助，新闻/引用→不追加
         String directive = crisisDirective(screen);
         if (directive != null) {
@@ -239,7 +253,18 @@ public class PsychologicalSupportService {
         if (StringUtils.hasText(knowledge)) {
             messages = appendKnowledge(messages, knowledge);
         }
-        return new ChatPreparation(userMessageId, messages,screen);
+        // 排查埋点：首字延迟里"准备阶段"到底花在哪
+        log.info("准备耗时：db={}ms memory={}ms screen={}ms rag={}ms total={}ms sessionId={}",
+                tMemoryStart - startedAt, tScreenStart - tMemoryStart,
+                tRagStart - tScreenStart, tRagEnd - tRagStart,
+                tRagEnd - startedAt, dbSessionId);
+        // 排查埋点：prompt 体积（字符数不是 token 数，但能看出历史/RAG 各占多少）
+        int historyChars = 0;
+        for (Message message : messages) {
+            historyChars += message.getText() == null ? 0 : message.getText().length();
+        }
+        log.info("prompt 体积：消息数={} 总字符={} sessionId={}", messages.size(), historyChars, dbSessionId);
+        return new ChatPreparation(userMessageId, messages, screen, startedAt);
     }
 
     // 上一条用户消息（不含当前这句），用于判断追问是否依赖上文
@@ -300,14 +325,13 @@ public class PsychologicalSupportService {
         return messages;
     }
 
-    // 乱码兜底话术：常规池取 1..n-1，index 0 是彩蛋，只在出现够多次后按概率触发
+    // 乱码兜底话术：index 0 是彩蛋（10% 概率），其余从 1..n-1 均匀抽取且不与上一条重复
     private String pickCatReply() {
-        catReplyCount++;
         int size = PromptManage.CAT_REPLIES.size();
         if (size <= 1) {
             return PromptManage.CAT_REPLIES.get(0);
         }
-        if (catReplyCount > CAT_EGG_THRESHOLD && ThreadLocalRandom.current().nextInt(100) < CAT_EGG_RATE) {
+        if (ThreadLocalRandom.current().nextInt(100) < CAT_EGG_RATE) {
             return PromptManage.CAT_REPLIES.get(0);
         }
         // 在 size-1 里抽，再映射着跳过上一条，保证均匀且不连续重复

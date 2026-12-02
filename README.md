@@ -80,7 +80,7 @@
 | `MYSQL_DATABASE` | 否 | `mental_health_assist` | |
 | `MYSQL_USERNAME` | 否 | `root` | |
 | `MYSQL_PASSWORD` | **是** | — | 数据库密码，缺了启动失败 |
-| `REDIS_HOST` | 否 | `49.232.209.73` | compose 里注入 `redis` |
+| `REDIS_HOST` | **是** | — | Redis 地址，缺了启动失败 |
 | `REDIS_PORT` | 否 | `6379` | |
 | `REDIS_PASSWORD` | **是** | — | Redis 密码，缺了启动失败 |
 | `DASHSCOPE_API_KEY` | **是** | — | 对话 / 情绪模型 |
@@ -196,16 +196,9 @@ docker compose up -d --build
 
 ## 下一步
 
-路线图的唯一来源是 [docs/PRD.md §10](docs/PRD.md)，这里只列最近的：
+**路线图与状态的唯一来源是 [docs/PRD.md §10](docs/PRD.md)**，这里不再重复维护。
 
-- **M7 引用溯源**：回答里标注 `[1][2]`，气泡下方列出出处
-- **M8 多路召回**：向量 + 关键词 RRF 融合（需先解决中文分词）、语义去重、检索缓存
-- **M9/M10 用户画像与上下文拼装**：`user_memory` 事实库 + 分层注入 token 预算
-- **M12 社区**：匿名发帖、先审后发（设计见 `docs/COMMUNITY.md`）
-- **M13 管理权限收敛**：审计日志、按需授权、不展示明文密码
-- **M14 工程化**：Flyway 迁移、CI、前端 ESLint/Vitest、SpringDoc
-
-暂缓：**联网搜索**——用户原话会离开服务器、信息质量不可控、危机场景不可用。若做需「显式开关 + 搜索词脱敏 + 出处标注」。
+当前阶段：先补工程可信度（配置治理、压缩防重入、关键路径测试），再做 M7 引用溯源。
 
 ## 免责声明
 

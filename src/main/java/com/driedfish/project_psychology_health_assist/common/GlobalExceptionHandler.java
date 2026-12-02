@@ -2,6 +2,7 @@ package com.driedfish.project_psychology_health_assist.common;
 
 import com.driedfish.project_psychology_health_assist.common.exception.BusinessException;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.connector.ClientAbortException;
@@ -55,25 +56,14 @@ public class GlobalExceptionHandler {
     }
     //IO异常处理
     @ExceptionHandler(IOException.class)
-    public void handleIOException(HttpServletResponse response, IOException e){
-        // 靠字符串，错误类型判断是否是网络断开异常不通用
-//        //找底层Cause
-//        Throwable rootCause = Exceptions.unwrap(e);
-//        String msg=rootCause.getMessage()!=null?rootCause.getMessage().toLowerCase():"";
-//        //根据msg判断是否是网络断开异常
-//        boolean isNetWorkDisconnect =
-//                rootCause instanceof ClientAbortException ||
-//                rootCause instanceof SocketException||
-//                msg.contains("broken pipe")        ||
-//                msg.contains("connection reset")||
-//                msg.contains("connection abort")||
-//                msg.contains("forcibly closed");
-//        if(isNetWorkDisconnect){
-//            log.info("[SSE] 客户端主动断开连接，停止推送。{}",msg);
-//            return;}
+    public void handleIOException(HttpServletResponse response, HttpServletRequest request, IOException e){
+        // 排查埋点：这条异常是被哪次派发触发的（REQUEST=原始请求，ERROR=内部 forward 到 /error，ASYNC=异步派发）
+        log.info("[TRACE-advice] type={} committed={} dispatch={} uri={} msg={}",
+                e.getClass().getSimpleName(), response.isCommitted(),
+                request.getDispatcherType(), request.getRequestURI(), e.getMessage());
 
         if(response.isCommitted()){
-            log.info("[SSE] 客户端主动断开连接，停止推送。{}",e.getMessage());
+            log.info("[SSE] 响应已提交，无法写回错误（多为客户端断连）。{}",e.getMessage());
             return;
         }
 
