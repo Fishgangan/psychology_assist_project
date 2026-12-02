@@ -63,7 +63,8 @@ export default function MessageList({
   // 新消息只在用户本来就贴着底部时才自动滚；否则给个"回到底部"的提示
   useEffect(() => {
     if (atBottomRef.current) {
-      scrollToBottom()
+      // 流式输出时每个 token 都会走这里：用 smooth 会不断重启滚动动画，看着像"追不上"
+      scrollToBottom(draft.length === 0)
     } else {
       setShowJump(true)
     }

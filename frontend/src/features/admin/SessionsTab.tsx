@@ -21,13 +21,21 @@ export default function SessionsTab() {
   const [riskLevel, setRiskLevel] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 用户 ID 输入防抖：每敲一个数字就打接口没有意义
+  const [appliedUserId, setAppliedUserId] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedUserId(userIdInput.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [userIdInput])
 
   const load = useCallback(
     async (page: number): Promise<void> => {
       setLoading(true)
       setError(null)
       try {
-        const userId = userIdInput.trim() === '' ? undefined : Number(userIdInput.trim())
+        // 非纯数字（比如打到一半是 "1a"）不发给后端，否则 Long 解析失败会直接报参数错误
+        const userId = /^\d+$/.test(appliedUserId) ? Number(appliedUserId) : undefined
         const data = await fetchSessions(page, PAGE_SIZE, userId, riskLevel)
         setSessions(data.records)
         setTotal(data.total)
@@ -38,7 +46,7 @@ export default function SessionsTab() {
         setLoading(false)
       }
     },
-    [riskLevel, userIdInput],
+    [riskLevel, appliedUserId],
   )
 
   useEffect(() => {

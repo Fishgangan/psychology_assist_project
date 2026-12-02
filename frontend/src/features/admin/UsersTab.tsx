@@ -13,6 +13,13 @@ export default function UsersTab() {
   const [status, setStatus] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 搜索词防抖：不然每敲一个字就打一次接口
+  const [appliedKeyword, setAppliedKeyword] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedKeyword(keyword.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [keyword])
   const [resetResult, setResetResult] = useState<{ username: string; password: string } | null>(null)
   const [detail, setDetail] = useState<UserDetail | null>(null)
 
@@ -21,7 +28,7 @@ export default function UsersTab() {
       setLoading(true)
       setError(null)
       try {
-        const data = await fetchUsers(page, PAGE_SIZE, keyword, status)
+        const data = await fetchUsers(page, PAGE_SIZE, appliedKeyword, status)
         setUsers(data.records)
         setTotal(data.total)
         setPageNum(page)
@@ -31,7 +38,7 @@ export default function UsersTab() {
         setLoading(false)
       }
     },
-    [keyword, status],
+    [appliedKeyword, status],
   )
 
   useEffect(() => {
