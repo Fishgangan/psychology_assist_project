@@ -140,11 +140,27 @@ export default function ChatPage() {
 
   // 拉一次消息，用服务端数据替换本地（情绪标签是流结束后才写进 user 消息的）。
   // 只有服务端条数不少于本地时才替换，避免把刚追加的 AI 气泡冲掉。
+  // sources 不落库（只在流式响应里存在），替换时按「类型 + 内容」把本地出处补回去，
+  // 否则轮询一次「参考」就消失了。
   const refreshMessages = useCallback(
     async (id: string): Promise<void> => {
       try {
         const data = await fetchLatestPage(id)
-        setMessages((prev) => (data.messages.length >= prev.length ? data.messages : prev))
+        setMessages((prev) => {
+          if (data.messages.length < prev.length) {
+            return prev
+          }
+          const sourcesByContent = new Map<string, MessageSource[]>()
+          for (const message of prev) {
+            if (message.sources?.length) {
+              sourcesByContent.set(`${message.senderType}|${message.content}`, message.sources)
+            }
+          }
+          return data.messages.map((message) => {
+            const sources = sourcesByContent.get(`${message.senderType}|${message.content}`)
+            return sources ? { ...message, sources } : message
+          })
+        })
         setMessagePage(data.page)
         setHasMore(data.hasMore)
       } catch {
