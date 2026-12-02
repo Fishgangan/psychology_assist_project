@@ -79,4 +79,13 @@ public class ConversationMemoryService {
     public void clear(String conversationId) {
         store.clear(conversationId);
     }
+
+    // 回滚最后一轮记忆（重新生成时调用）：只移除 Redis 里的尾部条目，不动摘要
+    public void removeLastTurn(String conversationId) {
+        try {
+            store.removeLastTurn(conversationId);
+        } catch (Exception e) {
+            log.warn("回滚记忆失败，对话 ID：{}，错误信息：{}", conversationId, e.getMessage());
+        }
+    }
 }

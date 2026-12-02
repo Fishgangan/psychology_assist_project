@@ -112,4 +112,25 @@ public class ConversationMemoryStore {
                 MESSAGE_KEY_PREFIX + conversationId,
                 SUMMARY_KEY_PREFIX + conversationId));
     }
+
+    // 回滚最后一轮：先弹出尾部的 AI 回复，再弹出它前面那条用户消息。
+    // 重新生成会重新走 prepare()，而 prepare 会再次 append 用户消息；
+    // 如果只弹 AI，用户消息会重复一次。
+    public void removeLastTurn(String conversationId) {
+        String key = MESSAGE_KEY_PREFIX + conversationId;
+        String tail = redisTemplate.opsForList().index(key, -1);
+        if (tail != null && MemoryMessageType.fromToken(tokenOf(tail)) == MemoryMessageType.AI) {
+            redisTemplate.opsForList().rightPop(key);
+        }
+        String newTail = redisTemplate.opsForList().index(key, -1);
+        if (newTail != null && MemoryMessageType.fromToken(tokenOf(newTail)) == MemoryMessageType.USER) {
+            redisTemplate.opsForList().rightPop(key);
+        }
+    }
+
+    // 取出 "TYPE|内容" 里的类型 token
+    private String tokenOf(String line) {
+        String[] parts = line.split("\\|", 2);
+        return parts.length == 2 ? parts[0] : "";
+    }
 }

@@ -19,6 +19,10 @@ import org.springframework.util.StringUtils;
 @Service
 public class TurnScreenService {
 
+    // 乱码判定的最短长度：太短的输入（"？"、"嗯"、"在吗"、单个表情）根本没有"看不懂"的余地，
+    // 小模型容易把标点判成乱码，这里直接按长度拦掉，不让模型碰
+    private static final int MIN_CAT_CHARS = 6;
+
     private final ChatClient turnScreenClient;
     private final RagGate ragGate;
     private final ObjectMapper objectMapper;
@@ -141,7 +145,8 @@ public class TurnScreenService {
             int risk = Math.max(0, Math.min(2, screen.risk()));
             // 需要检索但没给查询词时，退回原话
             String query = StringUtils.hasText(screen.searchQuery()) ? screen.searchQuery() : userMessage;
-            boolean isCat = screen.isCat() != null && screen.isCat();
+            boolean isCat = screen.isCat() != null && screen.isCat()
+                    && userMessage.strip().length() >= MIN_CAT_CHARS;
             return new TurnScreen(risk, screen.needKnowledge(), screen.needContext(), query,
                     screen.selfRelated(), RiskSubject.fromCode(screen.riskSubject()), isCat);
         } catch (Exception e) {

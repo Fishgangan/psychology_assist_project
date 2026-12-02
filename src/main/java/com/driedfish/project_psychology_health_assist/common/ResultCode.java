@@ -38,6 +38,9 @@ public enum ResultCode {
     SESSION_ID_FORMAT_ERROR("7009", "会话ID格式错误"),
     SESSION_NOT_EXIST("7010", "会话不存在"),
     SESSION_NOT_PERMISSION("7011", "这不是您的会话"),
+    // 重新生成相关
+    REGENERATE_NOT_ALLOWED("7012", "这一轮已经写入长期记忆，无法重新生成"),
+    NO_AI_MESSAGE_TO_REGENERATE("7013", "没有可以重新生成的回复"),
 
 
 

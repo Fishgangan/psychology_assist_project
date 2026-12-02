@@ -2,7 +2,10 @@ package com.driedfish.project_psychology_health_assist.AIService;
 import com.driedfish.project_psychology_health_assist.AIService.memory.ConversationMemoryService;
 import com.driedfish.project_psychology_health_assist.common.DTO.command.ConsultationSessionCreateDTO;
 import com.driedfish.project_psychology_health_assist.common.DTO.response.ConsultationMessageResponseDTO;
+import com.driedfish.project_psychology_health_assist.common.ResultCode;
+import com.driedfish.project_psychology_health_assist.common.entity.ConsultationMessage;
 import com.driedfish.project_psychology_health_assist.common.entity.ConsultationSession;
+import com.driedfish.project_psychology_health_assist.common.exception.BusinessException;
 import com.driedfish.project_psychology_health_assist.rag.RagContextService;
 import com.driedfish.project_psychology_health_assist.rag.RagIntentStore;
 import com.driedfish.project_psychology_health_assist.service.ConsultationMessageService;
@@ -17,6 +20,8 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -28,9 +33,11 @@ import reactor.core.publisher.SignalType;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ThreadLocalRandom;
 
 
@@ -76,7 +83,9 @@ public class PsychologicalSupportService {
     }
     //对话准备记录：一轮对话开始前装配好的全部上下文
     //startedAt：请求进入时的时间戳，用于统计首字延迟（排查用，稳定后可移除）
-    private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen, long startedAt) {}
+    //userMessage：真正参与本轮的那句（重新生成时是库里的原文，不是请求体）
+    private record ChatPreparation(Long userMessageId, List<Message> messages, TurnScreen screen,
+                                   long startedAt, String userMessage) {}
 
     //开始会话
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
@@ -101,7 +110,7 @@ public class PsychologicalSupportService {
 
     }
     //流式对话
-    public Flux<String> streamPsychologicalChat(String sessionId,String userMessage,Long userId) {
+    public Flux<String> streamPsychologicalChat(String sessionId,String userMessage,Long userId,boolean regenerate) {
 
         Long dbSessionId = SessionUtils.extractSessionId(sessionId);
         String conversationId = SessionUtils.conversationId(sessionId);
@@ -112,36 +121,63 @@ public class PsychologicalSupportService {
             //检查会话是否属于当前用户
             consultationSessionService.checkSessionOwner(dbSessionId,userId);
             Long userMessageId = null;
-            //是否是初始消息
-            boolean isInitialMessage=false;
-            //检查会话是否存在，避免重复保存
-            Integer messageCount = consultationMessageService.getMessageCountBySessionId(dbSessionId);
-            if(messageCount==1){
-                ConsultationMessageResponseDTO lastMessage = consultationMessageService.getLastMessageBySessionId(dbSessionId);
-                if(lastMessage!=null&&lastMessage.getSenderType()==1&&userMessage.equals(lastMessage.getContent())){
-                    isInitialMessage=true;
-                    userMessageId = lastMessage.getId();
+            // 非重新生成时用请求体的文本；重新生成时用库里那句（请求体可能被改过，不可信）
+            String effectiveUserMessage = userMessage;
+            if (regenerate) {
+                ConsultationMessage lastUser = rollbackLastTurn(dbSessionId, conversationId, userMessage);
+                userMessageId = lastUser.getId();
+                effectiveUserMessage = lastUser.getContent();
+            } else {
+                //是否是初始消息
+                boolean isInitialMessage=false;
+                //检查会话是否存在，避免重复保存
+                Integer messageCount = consultationMessageService.getMessageCountBySessionId(dbSessionId);
+                if(messageCount==1){
+                    ConsultationMessageResponseDTO lastMessage = consultationMessageService.getLastMessageBySessionId(dbSessionId);
+                    if(lastMessage!=null&&lastMessage.getSenderType()==1&&userMessage.equals(lastMessage.getContent())){
+                        isInitialMessage=true;
+                        userMessageId = lastMessage.getId();
+                    }
+                }
+                if(!isInitialMessage){
+                    //保存用户消息到Message表
+                    userMessageId = consultationMessageService.saveUserMessage(dbSessionId, userMessage).getId();
                 }
             }
-            if(!isInitialMessage){
-                //保存用户消息到Message表
-                userMessageId = consultationMessageService.saveUserMessage(dbSessionId, userMessage).getId();
-            }
             //准备对话记录,判断前置意图（耗时统计在方法内打印）
-            return prepareChatPreparation(conversationId, dbSessionId, userMessageId, userMessage, startedAt);
+            return prepareChatPreparation(conversationId, dbSessionId, userMessageId, effectiveUserMessage, startedAt);
         })
             .subscribeOn(Schedulers.boundedElastic())
                 //用flatMapMany创建响应流
                 .flatMapMany(chatPreparation ->{
                     StringBuilder aiResponse=new StringBuilder();
                     AtomicInteger tokenCount = new AtomicInteger();
+                    // 流式响应默认不带 usage，最后一块才带；存下来给末尾日志用
+                    AtomicReference<Usage> usageRef = new AtomicReference<>();
                     // 乱码不走模型：直接用固定话术，省一次主模型调用和检索
                     Flux<String> tokens = chatPreparation.screen().isCat()
                             ? Flux.just(pickCatReply())
                             : chatClient.prompt()
                                     .messages(chatPreparation.messages())
+                                    .options(OpenAiChatOptions.builder()
+                                            .model(currentAiModel)
+                                            // 让服务端在最后一块里带上 token 用量
+                                            .streamUsage(true)
+                                            .build())
                                     .stream()
-                                    .content();
+                                    .chatResponse()
+                                    .doOnNext(response -> {
+                                        // 用量只在最后一块出现，拿到就存
+                                        if (response.getMetadata() != null
+                                                && response.getMetadata().getUsage() != null
+                                                && response.getMetadata().getUsage().getTotalTokens() > 0) {
+                                            usageRef.set(response.getMetadata().getUsage());
+                                        }
+                                    })
+                                    // 只有带内容的分片才是一段正文；最后一块通常只有 usage（无正文，不能返回 null）
+                                    .mapNotNull(response -> response.getResult() == null
+                                            ? null : response.getResult().getOutput().getText())
+                                    .filter(StringUtils::hasText);
                     // 两条路径共用同一套后处理，否则彩蛋那条不会落库、历史里会缺一句
                     return tokens
                             // 处理流式响应
@@ -162,6 +198,12 @@ public class PsychologicalSupportService {
                                 .doOnCancel(() -> log.info("上游收到 cancel：sessionId={}", sessionId))
                                 .doOnComplete(()->{
                                     String completeRes=aiResponse.toString();
+                                    Usage usage = usageRef.get();
+                                    if (usage != null) {
+                                        log.info("主对话用量：prompt={} completion={} total={} sessionId={}",
+                                                usage.getPromptTokens(), usage.getCompletionTokens(),
+                                                usage.getTotalTokens(), sessionId);
+                                    }
                                         //记录本轮 AI 回复（流结束后调用）
                                         //用Mono.fromRunnable创建响应流 把SQL操作放到Runnable中，防止阻塞主线程，导致响应延迟
                                         Mono.fromRunnable(()->{
@@ -170,7 +212,8 @@ public class PsychologicalSupportService {
                                                 consultationMessageService.saveAiMessage(dbSessionId, completeRes, currentAiModel);}
                                             //分析用户情绪：只有涉及自身状态时才做，纯知识问答跳过
                                             if (chatPreparation.screen().selfRelated()) {
-                                                String emotionTag = emotionAnalysisService.updateMessageEmotionTag(chatPreparation.userMessageId(), userMessage);
+                                                String emotionTag = emotionAnalysisService.updateMessageEmotionTag(
+                                                        chatPreparation.userMessageId(), chatPreparation.userMessage());
                                                 //更新会话情绪分析(json)
                                                 emotionAnalysisService.updateSessionEmotionAnalysis(dbSessionId,emotionTag);
                                             }
@@ -213,6 +256,33 @@ public class PsychologicalSupportService {
     }
 
     // ========================== 以下为私有方法 ==========================
+
+    // 重新生成：撤销上一轮——删掉上一条 AI 回复、弹掉记忆尾部一轮。
+    // 返回库里那条用户消息：id 复用它（不重复插），内容也以它为准——
+    // 客户端可能在 body 里塞一句不同的话，服务端只能认数据库里已经落库的那句
+    private ConsultationMessage rollbackLastTurn(Long dbSessionId, String conversationId, String requestMessage) {
+        ConsultationMessage lastAi = consultationMessageService.getLastAiMessage(dbSessionId);
+        if (lastAi == null) {
+            throw new BusinessException(ResultCode.NO_AI_MESSAGE_TO_REGENERATE);
+        }
+        // 已压进摘要的轮次无法撤销：摘要里那句话删不掉，重新生成后新旧两句都会留在长期记忆里
+        ConsultationSession session = consultationSessionService.getSessionById(dbSessionId);
+        LocalDateTime summarizedAt = session == null ? null : session.getMemorySummaryUpdatedAt();
+        if (summarizedAt != null && lastAi.getCreatedAt() != null
+                && !lastAi.getCreatedAt().isAfter(summarizedAt)) {
+            throw new BusinessException(ResultCode.REGENERATE_NOT_ALLOWED);
+        }
+        consultationMessageService.deleteById(lastAi.getId());
+        conversationMemoryService.removeLastTurn(conversationId);
+        ConsultationMessage lastUser = consultationMessageService.getLastUserMessage(dbSessionId);
+        if (lastUser == null) {
+            throw new BusinessException(ResultCode.NO_AI_MESSAGE_TO_REGENERATE);
+        }
+        if (!lastUser.getContent().equals(requestMessage)) {
+            log.warn("重新生成时请求体文本与库中不一致，以库为准：sessionId={}", dbSessionId);
+        }
+        return lastUser;
+    }
 
     //聊天前置意图准备（startedAt 只用于统计耗时，排查完可移除）
     private ChatPreparation prepareChatPreparation(String conversationId, Long dbSessionId,Long userMessageId,
@@ -264,7 +334,7 @@ public class PsychologicalSupportService {
             historyChars += message.getText() == null ? 0 : message.getText().length();
         }
         log.info("prompt 体积：消息数={} 总字符={} sessionId={}", messages.size(), historyChars, dbSessionId);
-        return new ChatPreparation(userMessageId, messages, screen, startedAt);
+        return new ChatPreparation(userMessageId, messages, screen, startedAt, userMessage);
     }
 
     // 上一条用户消息（不含当前这句），用于判断追问是否依赖上文

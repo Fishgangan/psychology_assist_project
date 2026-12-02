@@ -733,6 +733,11 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
     · 这类内部转发**不是新请求**，不该重新鉴权；ASNC 同理（异步派发）。
 16. **SSE 流里的错误不走 `@RestControllerAdvice`**：响应已提交，只能靠流的 `doOnError` / `doOnCancel` / `doFinally` 处理。
     全局异常处理器只管 Controller 同步抛出的异常，两者别混着排查。
+17. **服务端事实优先：客户端只能表达意图**：
+    · 请求体里的字段一律当"可能被改过"处理，涉及已落库状态的，从数据库取；
+    · 例：`regenerate` 重新生成时，`userMessage` 以库里最后一轮用户消息为准（请求体只用于日志比对），
+      否则会出现"库里记 A、实际答 B"的记忆污染；
+    · 判断标准：这个字段如果被改成任意值，服务端会不会做一件它不该做的事？
 
 ### 10.3 记忆层约定（M3 定稿）
 
@@ -801,8 +806,8 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
 - [ ] 隐晦危机表达召回：已在 `suicide.md` 补「常见的求助表达」一节（document expansion），待重测；
   若仍不命中，按 M7 方案让 riskLevel=2 时不走 RAG、直接注入干预模板。
 - [x] ~~历史 token 膨胀~~：`ChatContextAssembler` 装配时把历史消息做「头 60% + 尾 40%」截断（AI 250 字 / 用户 150 字，window 20），保住 AI 结尾的引导提问；当前问题不截断。
-- [ ] 首字延迟受 provider 排队主导：同一份代码实测 4.0s~10.0s（2.5 倍波动），拆解与数据见
-  [`screen-baseline.md`](screen-baseline.md)。应用侧可做的只剩"压注入量"，再降必须换模型档位或提高配额。
+- [x] ~~首字延迟受 provider 排队主导~~：已确认两层原因——provider 排队 + **主模型思考**（`reasoning_content`
+  期间不吐 token）。产品侧接受 5~8s，靠前端占位消化；详见 [`screen-baseline.md`](screen-baseline.md) §已知结论 6/7。
 - [x] ~~前置判定模型的"质量 vs 速度"~~：已定稿——主对话保 `qwen4-max`（首字 5s 可接受，共情明显更好），
   前置判定用硅基 `Qwen2.5-14B`（1~1.5s）。对比数据见 `screen-baseline.md`。
 - [ ] 14B 加反例后是否稳定判 `risk=0 / none`（复测中）
@@ -810,9 +815,8 @@ analysis.setRiskDescription(level.getDescription())      # 与 riskLevel 同源
   日志与排查步骤见 `学习笔记.md §14.7-8`。
 - [x] ~~启动预热~~：`StartupWarmupRunner` 启动后异步空跑一次 screen 与一次主对话（失败只告警，不阻塞就绪）。
 - [ ] 断连不保存半截回复（已定稿）：`doOnComplete` 不执行即可，前端补"回复已中断"提示。
-- [ ] **重新生成 = 撤销上一轮**（已定稿，待实现）：`regenerate` 标记 → 不重复存用户消息 → 删尾条 AI 消息 →
-  `memory.removeLastAi()` → 重新生成；**已压缩进摘要的轮次禁止重新生成**。
-  现状是"前端本地删一条 AI 消息、数据库和 Redis 都没删"，会污染后续上下文。
+- [x] ~~**重新生成 = 撤销上一轮**~~：已完成——`regenerate` 标记 → 不重复存用户消息 → 删尾条 AI 消息 →
+  记忆尾部弹掉一轮 → 重新生成；已压缩进摘要的轮次拒绝（7012）；请求体文本与库不一致时以库为准并告警。
 - [ ] 用户记忆库（语义记忆）：建 `user_memory` 表 + `UserMemoryService`（双通道抽取 + 按 `fact_key` 覆盖）+ `assemble` 注入【关于你】段落；删除记忆能力归入 M7。详见 §9 阶段 2。
 - [ ] **风险细分信号（M7 一起做）**：`riskLevel` 维持 0/1/2 契约不变，screen 额外输出 `riskSignals`（ideation / plan / intent / means / recentAttempt）；紧急模式（plan/means/attempt）不再追问，直接给 110/120 并要求立刻找身边的人。
 - [ ] **改写收益待评估**：`searchQuery` 由模型自由改写，可能引入原话没有的主题，也可能丢信息

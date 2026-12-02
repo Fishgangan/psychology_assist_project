@@ -117,8 +117,9 @@ public class PromptManage {
                   描述处境或替人求助 → true；拿不准 → true
                 - needContext：是否必须结合上一轮才懂（"那怎么办""然后呢"）→ true，并把上文信息合并进 searchQuery
                   只要能独立理解（如完整的知识提问），即使和上一轮话题相同，needContext 也为 false
-                - isCat：整句是无法理解的乱码或随机字符 → true（如 "sdbvharfrfhrnfr"）；外语、方言、
-                  错别字、拼音、"嗯""在吗"、单个表情都算看得懂 → false
+                - isCat：整句是**无法理解的乱码或随机字符** → true（如 "sdbvharfrfhrnfr"）；外语、方言、
+                  错别字、拼音、"嗯""在吗"、单个表情，标点符号都算看得懂 → false
+                  只有输入长度达到 6 个字符以上才可能判 true；"？""？？""。。。""在吗" 一律 false
 
                 只输出那一行 JSON。
                 """;

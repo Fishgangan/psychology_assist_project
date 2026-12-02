@@ -49,8 +49,10 @@ public class PsychologicalChatController {
         //获取当前用户
         Long userId = SecurityUtils.getUserId();
         //排查埋点：确认流式接口已经被调用，之后没日志说明没走到这里
-        log.info("[TRACE-controller] 进入流式接口 sessionId={}", streamDTO.getSessionId());
-        return psychologicalSupportService.streamPsychologicalChat(streamDTO.getSessionId(),streamDTO.getUserMessage(),userId)
+        log.info("[TRACE-controller] 进入流式接口 sessionId={} regenerate={}",
+                streamDTO.getSessionId(), streamDTO.isRegenerate());
+        return psychologicalSupportService.streamPsychologicalChat(
+                        streamDTO.getSessionId(), streamDTO.getUserMessage(), userId, streamDTO.isRegenerate())
                 .map(fragment->{
                     return ServerSentEvent.<String>builder()
                             .event("message")

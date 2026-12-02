@@ -28,25 +28,23 @@ public class StartupWarmupRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         // 启动线程上只提交任务，不等结果——预热失败不能让应用起不来
-        CompletableFuture.runAsync(this::warmup);
+        // 两次调用并行：串行要 5s，窗口内进来的真实请求会和预热抢连接
+        CompletableFuture<Void> screenTask =
+                CompletableFuture.runAsync(() -> timeIt("screen", turnScreenClient));
+        CompletableFuture<Void> chatTask =
+                CompletableFuture.runAsync(() -> timeIt("chat", chatClient));
+        CompletableFuture.allOf(screenTask, chatTask)
+                .whenComplete((ignored, error) ->
+                        log.info("预热结束（失败为 -1 见上方告警）"));
     }
 
-    private void warmup() {
-        long screenCost = timeIt(() -> turnScreenClient.prompt()
-                .user("你好").call().content(), "screen");
-        long chatCost = timeIt(() -> chatClient.prompt()
-                .user("你好").call().content(), "chat");
-        log.info("预热完成：screen {}ms，chat {}ms（失败为 -1）", screenCost, chatCost);
-    }
-
-    private long timeIt(Runnable call, String name) {
+    private void timeIt(String name, ChatClient client) {
         long t0 = System.currentTimeMillis();
         try {
-            call.run();
-            return System.currentTimeMillis() - t0;
+            client.prompt().user("你好").call().content();
+            log.info("预热[{}]完成：{}ms", name, System.currentTimeMillis() - t0);
         } catch (Exception e) {
             log.warn("预热失败（不影响启动）：{}", name, e);
-            return -1;
         }
     }
 }

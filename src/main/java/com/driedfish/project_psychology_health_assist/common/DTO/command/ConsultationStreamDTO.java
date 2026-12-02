@@ -11,4 +11,7 @@ public class ConsultationStreamDTO {
     @NotBlank(message = "用户消息不能为空")
     @Size(max=2000,message = "用户消息长度不能超过2000个字符")
     private String userMessage;
+
+    // 重新生成：撤销上一轮（不重复存用户消息、删掉上一条 AI 回复与记忆尾条）再重新请求
+    private boolean regenerate;
 }

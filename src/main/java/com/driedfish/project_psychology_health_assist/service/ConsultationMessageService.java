@@ -76,6 +76,29 @@ public class ConsultationMessageService {
 
     }
 
+    //获取会话最后一条 AI 回复（重新生成时用来回滚）
+    public ConsultationMessage getLastAiMessage(Long sessionId) {
+        return consultationMessageMapper.selectOne(new LambdaQueryWrapper<ConsultationMessage>()
+                .eq(ConsultationMessage::getSessionId, sessionId)
+                .eq(ConsultationMessage::getSenderType, 2)
+                .orderByDesc(ConsultationMessage::getId)
+                .last("limit 1"));
+    }
+
+    //获取会话最后一条用户消息（重新生成时要复用它的 id，不再重复插入）
+    public ConsultationMessage getLastUserMessage(Long sessionId) {
+        return consultationMessageMapper.selectOne(new LambdaQueryWrapper<ConsultationMessage>()
+                .eq(ConsultationMessage::getSessionId, sessionId)
+                .eq(ConsultationMessage::getSenderType, 1)
+                .orderByDesc(ConsultationMessage::getId)
+                .last("limit 1"));
+    }
+
+    //删除单条消息（重新生成时删掉上一条 AI 回复）
+    public void deleteById(Long messageId) {
+        consultationMessageMapper.deleteById(messageId);
+    }
+
     //删除会话所有消息
     public void deleteMessagesBySessionId(Long sessionId) {
         LambdaQueryWrapper<ConsultationMessage> queryWrapper = new LambdaQueryWrapper<>();

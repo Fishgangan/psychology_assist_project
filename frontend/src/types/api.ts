@@ -48,6 +48,8 @@ export interface ChatMessage {
   content: string
   emotionTag?: string | null
   createdAt?: string
+  // 仅前端临时态：流被中断时保留已生成的部分，刷新后不会再出现（后端不保存半截回复）
+  interrupted?: boolean
 }
 
 export interface MessageList {

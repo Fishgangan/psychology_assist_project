@@ -189,14 +189,17 @@ export default function ChatPage() {
   )
 
   const runStream = useCallback(
-    (targetId: string, text: string): void => {
+    (targetId: string, text: string, regenerate = false): void => {
       lastSentRef.current = { sessionId: targetId, text }
       setStreaming(true)
       setError(null)
       setDraft('')
       let buffer = ''
 
-      abortRef.current = streamChat(targetId, text, {
+      abortRef.current = streamChat(
+        targetId,
+        text,
+        {
         onDelta: (delta) => {
           buffer += delta
           setDraft(buffer)
@@ -217,10 +220,13 @@ export default function ChatPage() {
           setDraft('')
           setError(err.message)
           if (buffer) {
-            setMessages((prev) => [...prev, { senderType: 2, content: buffer }])
+            // 半截内容只留在前端：后端断连不落库，刷新后自然消失，和"不留半截"的约定一致
+            setMessages((prev) => [...prev, { senderType: 2, content: buffer, interrupted: true }])
           }
         },
-      })
+      },
+        { regenerate },
+      )
     },
     [loadEmotion, pollEmotion, refreshSessions],
   )
@@ -263,7 +269,7 @@ export default function ChatPage() {
     runStream(last.sessionId, last.text)
   }
 
-  // 重新生成：去掉最后一条 AI 回复，用上一条用户消息再请求一次
+  // 重新生成：本地先移除最后一条 AI 回复（立刻有反馈），后端按 regenerate 撤销上一轮
   const regenerate = (): void => {
     if (streaming || !sessionId) return
     const lastUser = [...messages].reverse().find((item) => item.senderType === 1)
@@ -278,7 +284,7 @@ export default function ChatPage() {
       }
       return copy
     })
-    runStream(sessionId, lastUser.content)
+    runStream(sessionId, lastUser.content, true)
   }
 
   const startNewChat = (): void => {

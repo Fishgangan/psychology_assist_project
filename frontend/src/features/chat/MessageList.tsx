@@ -138,6 +138,12 @@ export default function MessageList({
                     )}
                   </div>
 
+                  {message.interrupted && (
+                    <span className="mt-1 text-[11px] text-amber-600">
+                      回复被中断，可点下方「重新生成」再试一次
+                    </span>
+                  )}
+
                   {/* 操作只在悬停时出现，避免界面太吵 */}
                   <div className="mt-1 flex gap-3 text-[11px] text-slate-400 opacity-0 transition group-hover:opacity-100">
                     {!isUser && (

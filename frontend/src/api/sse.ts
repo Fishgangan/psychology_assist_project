@@ -16,15 +16,24 @@ export function streamChat(
   sessionId: string,
   userMessage: string,
   handlers: ChatStreamHandlers,
+  options?: { regenerate?: boolean },
 ): () => void {
   const controller = new AbortController()
   const token = tokenStorage.get()
   let finished = false
+  // 只有收到服务端的 done 事件才算正常结束；连接被关但没收到 done，说明流被中断
+  let receivedDone = false
 
   const finish = (): void => {
     if (finished) return
     finished = true
     handlers.onDone()
+  }
+
+  const fail = (message: string): void => {
+    if (finished) return
+    finished = true
+    handlers.onError(new Error(message))
   }
 
   fetchEventSource(`${API_BASE}/api/psychological-chat/stream`, {
@@ -33,7 +42,7 @@ export function streamChat(
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ sessionId, userMessage }),
+    body: JSON.stringify({ sessionId, userMessage, regenerate: options?.regenerate ?? false }),
     signal: controller.signal,
     openWhenHidden: true,
     async onopen(response) {
@@ -42,13 +51,14 @@ export function streamChat(
     },
     onmessage(event) {
       if (event.event === 'done') {
+        receivedDone = true
         finish()
         return
       }
       if (!event.data) return
       const result = JSON.parse(event.data) as ApiResult<{ content?: string }>
       if (result.code !== '200') {
-        handlers.onError(new ApiError(result.code, result.msg || '生成失败'))
+        fail(result.msg || '生成失败')
         return
       }
       if (result.data?.content) {
@@ -56,14 +66,19 @@ export function streamChat(
       }
     },
     onclose() {
-      finish()
+      // 断网时浏览器走的是 onclose 而不是 onerror，不能当成正常完成
+      if (receivedDone) {
+        finish()
+      } else {
+        fail('连接中断，回复可能不完整')
+      }
     },
     onerror(error) {
       throw error
     },
   }).catch((error: unknown) => {
     if (controller.signal.aborted) return
-    handlers.onError(error instanceof Error ? error : new Error('流式连接中断'))
+    fail(error instanceof Error ? error.message : '流式连接中断')
   })
 
   return () => controller.abort()
